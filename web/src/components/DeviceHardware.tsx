@@ -104,7 +104,25 @@ const METRICS: { id: LEDMetric; label: string; unit: string; warn: number; crit:
 ];
 
 const STATE_TONE = { ok: "ok", warn: "warn", crit: "bad", identify: "info" } as const;
-const STATE_TEXT: Record<string, string> = { ok: "Normal", warn: "Warning", crit: "Critical", identify: "Flashing to find the device" };
+
+/** What a light is doing right now, in words. */
+function lightStatus(l: { state?: string; trigger?: string }, blade: boolean): string {
+  switch (l.state) {
+    case "identify":
+      return blade ? "Pulsing blue to find this device" : "Blinking to find this device";
+    case "stealth":
+      return "Off (Lights off is on)";
+    case "crit":
+      return "Critical: blinking fast";
+    case "warn":
+      return "Warning: blinking slowly";
+    case "ok":
+      return "Normal";
+  }
+  if (blade) return "Off";
+  const w = defaultBehaviour(l.trigger);
+  return w ? `System default: ${w}` : "System default";
+}
 
 /** What each LED does when nothing is asked of it, in words. */
 function defaultBehaviour(trigger?: string): string {
@@ -127,16 +145,14 @@ function defaultBehaviour(trigger?: string): string {
 
 const DEFAULT_COLOURS = { normal: "#000000", warn: "#ff8c00", crit: "#ff0000", identify: "#0000ff" };
 
-/** A colour picker that remembers "use the default" as an empty value. */
-function ColourField({ label, value, fallback, onChange, hint, offIsDefault }: { label: string; value?: string; fallback: string; onChange: (v: string) => void; hint?: string; offIsDefault?: boolean }) {
+/** A colour picker; an empty value means the default. */
+function ColourField({ label, value, fallback, onChange }: { label: string; value?: string; fallback: string; onChange: (v: string) => void }) {
   return (
-    <Field label={label} hint={hint}>
-      <div className="flex items-center gap-2">
-        <input type="color" aria-label={label} className="h-9 w-12 cursor-pointer rounded border border-neutral-300 bg-white p-1" value={value || fallback} onChange={(e) => onChange(e.target.value)} />
-        <span className="text-xs text-neutral-500">{value ? value : offIsDefault ? "Off (default)" : "Default"}</span>
-        {value && <Button variant="ghost" onClick={() => onChange("")}>Reset</Button>}
-      </div>
-    </Field>
+    <div className="flex items-center gap-2">
+      <input type="color" aria-label={label} className="h-9 w-12 shrink-0 cursor-pointer rounded border border-neutral-300 bg-white p-1" value={value || fallback} onChange={(e) => onChange(e.target.value)} />
+      <span className="text-sm">{label}</span>
+      {value && <Button variant="ghost" onClick={() => onChange("")}>Reset</Button>}
+    </div>
   );
 }
 
@@ -191,117 +207,105 @@ function LEDCard({ d }: { d: Device }) {
   };
   return (
     <Card>
-      <CardHeader title="LEDs" subtitle="Choose which lights this device has, and turn a high temperature, CPU, memory or disk reading into a visible warning." />
+      <CardHeader title="LEDs" subtitle="Show a high temperature, CPU, memory or disk reading on the device's lights." />
       <div className="space-y-6 p-5">
-
-        <section className="space-y-2">
-          <h3 className="text-sm font-semibold">1. The lights on this device</h3>
-          {!chosen ? (
-            <p className="text-sm text-neutral-500">Choose a type of device below to see its lights.</p>
-          ) : !profileSaved ? (
-            <p className="text-sm text-neutral-500">Save to list the lights of the type of device you chose.</p>
-          ) : shown.length === 0 ? (
-            <p className="text-sm text-neutral-500">No lights found for this type of device.</p>
-          ) : (
-            <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 text-sm">
-              {shown.map((l) => (
-                <li key={l.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <span className="font-medium">{l.name} <span className="font-normal text-neutral-500">{l.role === "other" ? "" : l.role + " light"}</span></span>
-                  <span className="flex items-center gap-2 text-xs text-neutral-500">
-                    {defaultBehaviour(l.trigger) && !l.state && <span>Default: {defaultBehaviour(l.trigger)}</span>}
-                    {l.state ? <Badge tone={STATE_TONE[l.state as keyof typeof STATE_TONE] ?? "neutral"}>{STATE_TEXT[l.state] ?? l.state}</Badge> : <Badge>System default</Badge>}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Field label="Type of device" hint="Raspberry Pi: the green activity and red power lights. Compute Blade: the two coloured lights on the blade (a Pi 5 or CM5 is needed).">
+        <section className="space-y-3">
+          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : "Raspberry Pi: the green activity and red power lights."}>
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
-              {!chosen && <option value="">Choose a type of device…</option>}
-              <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi (activity and power lights){profileInfo("pi")?.available === false ? " – not available on this device" : ""}</option>
+              {!chosen && <option value="">Choose…</option>}
+              <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi{profileInfo("pi")?.available === false ? " (not available here)" : ""}</option>
               <option value="blade" disabled={profileInfo("blade")?.available === false && cfg.profile !== "blade"}>
-                Compute Blade lights (CM5, experimental){profileInfo("blade")?.available === false ? " – not available on this device" : ""}
+                Compute Blade{profileInfo("blade")?.available === false ? " (not available here)" : ""}
               </option>
             </select>
           </Field>
           {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}
           {blade && !unavailableReason && (
-            <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">
-              Experimental. The blade's two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. CM4 blades are not supported yet.
-            </p>
+            <details className="text-xs text-neutral-500">
+              <summary className="cursor-pointer">About Compute Blade lights (experimental)</summary>
+              <p className="mt-1">
+                The two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. This has had little testing on real blades, and CM4 blades are not supported yet.
+              </p>
+            </details>
+          )}
+          {!chosen ? (
+            <p className="text-sm text-neutral-500">Choose a device type to see its lights.</p>
+          ) : !profileSaved ? (
+            <p className="text-sm text-neutral-500">Save to see this device type's lights.</p>
+          ) : shown.length === 0 ? (
+            <p className="text-sm text-neutral-500">No lights found for this device type.</p>
+          ) : (
+            <ul className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 text-sm">
+              {shown.map((l) => (
+                <li key={l.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="font-medium">{l.name}</span>
+                  <Badge tone={STATE_TONE[l.state as keyof typeof STATE_TONE] ?? "neutral"}>{lightStatus(l, blade)}</Badge>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
         {chosen && (
           <>
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-sm">
-              <b>2. Show warnings on the lights</b>
-              <br />
-              <span className="text-neutral-500">
-                {blade
-                  ? "A light changes colour when a reading passes a limit below. Normal readings leave it as set under Colours."
-                  : "A light blinks slowly at the warning level and quickly at the critical level. At normal readings it goes back to its system default."}
-              </span>
-            </span>
-            <Toggle label="Show warnings on the lights" checked={cfg.enabled} onChange={(v) => setCfg({ ...cfg, enabled: v })} />
-          </div>
-          {rules.length === 0 && <p className="text-sm text-neutral-500">No rules yet. A rule links one reading to one light, for example "Temperature on blade-top".</p>}
-          {rules.map((r, i) => {
-            const m = METRICS.find((x) => x.id === r.metric)!;
-            const now = status.values?.[r.metric];
-            return (
-              <div key={i} className="space-y-2 rounded-lg border border-neutral-200 p-3">
-                <div className="grid items-start gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                  <Field label="Reading to watch" hint={now === undefined ? "No reading on this device" : `Right now: ${now.toFixed(0)}${m.unit}`}>
-                    <select className={inputClass} value={r.metric} onChange={(e) => { const nm = METRICS.find((x) => x.id === e.target.value)!; setRule(i, { metric: nm.id, warn: nm.warn, crit: nm.crit }); }}>
-                      {METRICS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                    </select>
-                  </Field>
-                  <Field label="Show it on this light">
-                    <select className={inputClass} value={r.led} onChange={(e) => setRule(i, { led: e.target.value })}>
-                      {!ledNames.includes(r.led) && <option value={r.led}>{r.led}</option>}
-                      {ledNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                    </select>
-                  </Field>
-                  <Button variant="ghost" aria-label="Remove rule" onClick={() => setCfg({ ...cfg, rules: rules.filter((_, j) => j !== i) })}><Trash2 className="size-4" /></Button>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Field label={`Warning from (${m.unit})`}><input type="number" className={inputClass} value={r.warn} onChange={(e) => setRule(i, { warn: Number(e.target.value) })} /></Field>
-                  <Field label={`Critical from (${m.unit})`}><input type="number" className={inputClass} value={r.crit} onChange={(e) => setRule(i, { crit: Number(e.target.value) })} /></Field>
-                </div>
-                <p className="text-xs text-neutral-500">
-                  {m.label} below {r.warn}{m.unit} is normal, from {r.warn}{m.unit} it is a warning, from {r.crit}{m.unit} it is critical.
-                </p>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-sm">
+                  <b>Show warnings on the lights</b>
+                  <br />
+                  <span className="text-neutral-500">{blade ? "A light changes colour when a reading passes a limit." : "A light blinks slowly for a warning and quickly when critical."}</span>
+                </span>
+                <Toggle label="Show warnings on the lights" checked={cfg.enabled} onChange={(v) => setCfg({ ...cfg, enabled: v })} />
               </div>
-            );
-          })}
-          {rules.length > 1 && <p className="text-xs text-neutral-500">If several rules use the same light, the most serious one wins.</p>}
-          <Button icon={<Plus className="size-4" />} onClick={addRule} disabled={ledNames.length === 0}>Add rule</Button>
-        </section>
+              {rules.map((r, i) => {
+                const m = METRICS.find((x) => x.id === r.metric)!;
+                const now = status.values?.[r.metric];
+                return (
+                  <div key={i} className="space-y-2 rounded-lg border border-neutral-200 p-3">
+                    <div className="grid items-start gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                      <Field label="Reading" hint={now === undefined ? "No reading on this device" : `Now: ${now.toFixed(0)}${m.unit}`}>
+                        <select className={inputClass} value={r.metric} onChange={(e) => { const nm = METRICS.find((x) => x.id === e.target.value)!; setRule(i, { metric: nm.id, warn: nm.warn, crit: nm.crit }); }}>
+                          {METRICS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                        </select>
+                      </Field>
+                      <Field label="Light">
+                        <select className={inputClass} value={r.led} onChange={(e) => setRule(i, { led: e.target.value })}>
+                          {!ledNames.includes(r.led) && <option value={r.led}>{r.led}</option>}
+                          {ledNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                      </Field>
+                      <Button variant="ghost" aria-label="Remove rule" onClick={() => setCfg({ ...cfg, rules: rules.filter((_, j) => j !== i) })}><Trash2 className="size-4" /></Button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field label={`Warning at (${m.unit})`}><input type="number" className={inputClass} value={r.warn} onChange={(e) => setRule(i, { warn: Number(e.target.value) })} /></Field>
+                      <Field label={`Critical at (${m.unit})`}><input type="number" className={inputClass} value={r.crit} onChange={(e) => setRule(i, { crit: Number(e.target.value) })} /></Field>
+                    </div>
+                  </div>
+                );
+              })}
+              <Button icon={<Plus className="size-4" />} onClick={addRule} disabled={ledNames.length === 0}>Add rule</Button>
+              {rules.length > 1 && <p className="text-xs text-neutral-500">If rules share a light, the most serious one wins.</p>}
 
-        {canColour && (
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold">3. Colours and brightness</h3>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ColourField label="Normal" value={colours.normal} fallback={DEFAULT_COLOURS.normal} offIsDefault hint="What the light shows when everything is fine." onChange={(v) => setColour({ normal: v })} />
-              <ColourField label="Warning" value={colours.warn} fallback={DEFAULT_COLOURS.warn} hint="Blinks slowly." onChange={(v) => setColour({ warn: v })} />
-              <ColourField label="Critical" value={colours.crit} fallback={DEFAULT_COLOURS.crit} hint="Blinks quickly." onChange={(v) => setColour({ crit: v })} />
-              <ColourField label="Find this device" value={colours.identify} fallback={DEFAULT_COLOURS.identify} hint="Pulses slowly while Identify is on." onChange={(v) => setColour({ identify: v })} />
-            </div>
-            <Field label={`Brightness: ${colours.brightness ?? 100}%`} hint="Applies to every colour above.">
-              <input type="range" min={1} max={100} className="w-full" value={colours.brightness ?? 100} onChange={(e) => setColour({ brightness: Number(e.target.value) >= 100 ? 0 : Number(e.target.value) })} />
-            </Field>
-          </section>
-        )}
-        {!canColour && <p className="text-xs text-neutral-500">These lights are on or off only, so there is no colour or brightness to set.</p>}
+              {canColour && (
+                <div className="space-y-3 pt-2">
+                  <h3 className="text-sm font-semibold">Colours</h3>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <ColourField label="Normal" value={colours.normal} fallback={DEFAULT_COLOURS.normal} onChange={(v) => setColour({ normal: v })} />
+                    <ColourField label="Warning (slow blink)" value={colours.warn} fallback={DEFAULT_COLOURS.warn} onChange={(v) => setColour({ warn: v })} />
+                    <ColourField label="Critical (fast blink)" value={colours.crit} fallback={DEFAULT_COLOURS.crit} onChange={(v) => setColour({ crit: v })} />
+                    <ColourField label="Find this device (pulse)" value={colours.identify} fallback={DEFAULT_COLOURS.identify} onChange={(v) => setColour({ identify: v })} />
+                  </div>
+                  <Field label={`Brightness: ${colours.brightness ?? 100}%`}>
+                    <input type="range" min={1} max={100} className="w-full" value={colours.brightness ?? 100} onChange={(e) => setColour({ brightness: Number(e.target.value) >= 100 ? 0 : Number(e.target.value) })} />
+                  </Field>
+                </div>
+              )}
+            </section>
 
-        <section className="flex items-center justify-between gap-4">
-          <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light of this device switched off, whatever the rules say, for example in a bedroom or a dark cabinet. Identify can still flash it.</span></span>
-          <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
-        </section>
-
+            <section className="flex items-center justify-between gap-4">
+              <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light off. Identify still works.</span></span>
+              <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
+            </section>
           </>
         )}
 

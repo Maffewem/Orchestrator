@@ -151,3 +151,17 @@ func TestBladeAutoUpdate(t *testing.T) {
 		t.Fatalf("updated while thermal protection was active: %d", n)
 	}
 }
+
+func TestBladeFlagIsKept(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("blade-4")
+	pol := api.ThermalPolicy{FanMode: "auto", MinPct: 30, IsBlade: true}
+	if code := h.do("PUT", "/api/devices/"+reg.DeviceID+"/thermal", adminToken, pol, nil); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	var v thermalView
+	h.do("GET", "/api/devices/"+reg.DeviceID+"/thermal", adminToken, nil, &v)
+	if !v.Policy.IsBlade {
+		t.Fatal("the Compute Blade flag was not stored")
+	}
+}

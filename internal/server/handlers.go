@@ -424,6 +424,9 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 			state, level = "failed ("+res.Error+")", "error"
 		}
 		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: installing the Compute Blade agent on %s %s", c.Args["by"], d.Name, state))
+	case api.ActionLEDList, api.ActionLEDIdentify, api.ActionLEDConfig, api.ActionSSHStatus, api.ActionSSHCheck, api.ActionSSHConfig, api.ActionSSHConfirm, api.ActionSSHKey:
+		// The Hardware tab shows the outcome (and the reason, when a device cannot do it) where it was
+		// asked; the API handlers audit the changes that happened. Not an alert on top of that.
 	case api.ActionRemove:
 		if !res.OK {
 			s.event(r.Context(), d.ID, "error", "container.remove", fmt.Sprintf("Removing %s failed: %s", c.Target, res.Error))

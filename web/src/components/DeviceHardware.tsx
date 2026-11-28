@@ -36,12 +36,10 @@ export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged
     // The device page says why; the crowded list stays quiet.
     if (compact) return null;
     return (
-      <span className="inline-flex items-center gap-2">
-        <Button icon={<Lightbulb className="size-4" />} disabled>
-          Identify
-        </Button>
-        <span className="max-w-xs text-xs text-neutral-500">{info?.reason || "Update the agent to flash this device's LEDs."}</span>
-      </span>
+      // The reason is in the Hardware tab's LED section; the header keeps to a short tooltip.
+      <Button icon={<Lightbulb className="size-4" />} disabled title={info ? "Not available on this device. The Hardware tab says why." : "Update the agent to use Identify."}>
+        Identify
+      </Button>
     );
   }
   return (

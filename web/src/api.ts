@@ -236,11 +236,12 @@ export interface ThermalPolicy {
   min_pct: number;
   protect: { enabled: boolean; temp_c: number; for_seconds: number; resume_below_c: number; fan_full: boolean; stop?: string[] };
   critical?: string[];
+  blade_auto_update?: boolean;
 }
 export interface ThermalStatus {
-  fan?: FanInfo; policy_rev: number; mode?: string; target: number; failsafe?: string; protecting: boolean; stopped?: string[];
+  fan?: FanInfo; blade_version?: string; policy_rev: number; mode?: string; target: number; failsafe?: string; protecting: boolean; stopped?: string[];
 }
-export interface ThermalView { policy: ThermalPolicy; saved: boolean; supported: boolean; status?: ThermalStatus; warn_c: number; crit_c: number; min_pct: number }
+export interface ThermalView { policy: ThermalPolicy; saved: boolean; supported: boolean; status?: ThermalStatus; warn_c: number; crit_c: number; min_pct: number; blade_latest?: string }
 /** A failing container, explained: why it failed, the numbers behind it and what to do about it. */
 export interface ContainerIssue {
   name: string;

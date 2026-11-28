@@ -1,6 +1,8 @@
 package server
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +103,51 @@ func TestBladeInstallRequestIsGuarded(t *testing.T) {
 	h.do("POST", "/api/agent/heartbeat", reg.AgentToken, hb, &res)
 	if len(res.Commands) != 1 || res.Commands[0].Action != api.ActionBladeInstall {
 		t.Fatalf("agent did not get the command: %+v", res.Commands)
+	}
+}
+
+func TestBladeAutoUpdate(t *testing.T) {
+	for a, b := range map[string]string{"0.11.6": "0.11.5", "0.12.0": "0.11.9", "1.0": "0.99.9", "0.11.10": "0.11.9"} {
+		if !versionNewer(a, b) || versionNewer(b, a) {
+			t.Errorf("%s vs %s", a, b)
+		}
+	}
+	if versionNewer("0.11.5", "0.11.5") || versionNewer("v0.11.5", "0.11.5-1") {
+		t.Error("equal versions are not newer")
+	}
+	h := newHarness(t)
+	rel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"tag_name":"v0.12.0"}`))
+	}))
+	defer rel.Close()
+	h.srv.blade.url = rel.URL
+	reg := h.register("blade-3")
+	hb := api.HeartbeatRequest{Host: api.HostInfo{Capabilities: []string{api.CapThermal, api.CapBladeInstall}}, Thermal: &api.ThermalStatus{BladeVersion: "0.11.5"}}
+	count := func() int {
+		var res api.HeartbeatResponse
+		h.do("POST", "/api/agent/heartbeat", reg.AgentToken, hb, &res)
+		n := 0
+		for _, c := range res.Commands {
+			if c.Action == api.ActionBladeInstall {
+				n++
+			}
+		}
+		return n
+	}
+	if count() != 0 {
+		t.Fatal("updated without being switched on")
+	}
+	pol := api.ThermalPolicy{FanMode: "auto", MinPct: 30, BladeAutoUpdate: true}
+	h.do("PUT", "/api/devices/"+reg.DeviceID+"/thermal", adminToken, pol, nil)
+	if n := count(); n != 1 {
+		t.Fatalf("expected one automatic update, got %d", n)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("queued a second update inside six hours: %d", n)
+	}
+	h.srv.blade.sent = nil
+	hb.Thermal.Protecting = true
+	if n := count(); n != 0 {
+		t.Fatalf("updated while thermal protection was active: %d", n)
 	}
 }

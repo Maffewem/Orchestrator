@@ -72,6 +72,7 @@ func (s *Server) ingestThermal(ctx context.Context, deviceID string, st *api.The
 		s.event(ctx, deviceID, e.Level, "thermal.action", e.Message)
 	}
 	s.thermal.set(deviceID, st)
+	s.autoUpdateBlade(ctx, deviceID, st)
 }
 
 type thermalView struct {
@@ -83,6 +84,8 @@ type thermalView struct {
 	WarnC     float64            `json:"warn_c"`
 	CritC     float64            `json:"crit_c"`
 	MinPct    int                `json:"min_pct"`
+	// BladeLatest is the newest published Compute Blade release; empty until it has been looked up.
+	BladeLatest string `json:"blade_latest,omitempty"`
 }
 
 func (s *Server) handleGetThermal(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +96,7 @@ func (s *Server) handleGetThermal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, saved := s.thermalPolicy(ctx, d.ID)
 	warn, crit := s.tempThresholds(ctx)
-	writeJSON(w, http.StatusOK, thermalView{Policy: p, Saved: saved, Supported: hasCap(d, api.CapThermal), Status: s.thermal.get(d.ID), WarnC: warn, CritC: crit, MinPct: minFanPct})
+	writeJSON(w, http.StatusOK, thermalView{Policy: p, Saved: saved, Supported: hasCap(d, api.CapThermal), Status: s.thermal.get(d.ID), WarnC: warn, CritC: crit, MinPct: minFanPct, BladeLatest: s.blade.newest(ctx)})
 }
 
 // validateThermal checks a policy before it is saved; it returns the cleaned policy.

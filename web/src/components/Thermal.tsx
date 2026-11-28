@@ -14,7 +14,7 @@ const defaultCurve = [
 ];
 
 /** Offered on a device whose LED profile says it is a Compute Blade but that has no blade agent yet. */
-function BladeInstall({ d, onDone }: { d: Device; onDone: () => void }) {
+function BladeInstall({ d, onDone, installed, latest }: { d: Device; onDone: () => void; installed?: string; latest?: string }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,12 +36,12 @@ function BladeInstall({ d, onDone }: { d: Device; onDone: () => void }) {
   };
   return (
     <Card>
-      <CardHeader title="Compute Blade agent" subtitle="This device is set up as a Compute Blade, but no fan controller was found." />
+      <CardHeader title="Compute Blade agent" subtitle={installed ? `Installed: ${installed}${latest ? ` · latest release: ${latest}` : ""}` : "This device is set up as a Compute Blade, but no fan controller was found."} />
       <div className="space-y-3 p-5 text-sm">
         <p className="text-neutral-600">
           Fan speed and the fan unit's temperature come from Uptime Lab's Compute Blade agent and <code>bladectl</code>. The device can download and install them from the project's latest GitHub release.
         </p>
-        <Button variant="primary" onClick={() => setOpen(true)}>Install the Compute Blade agent…</Button>
+        <Button variant="primary" onClick={() => setOpen(true)}>{installed ? "Update the Compute Blade agent…" : "Install the Compute Blade agent…"}</Button>
       </div>
       {open && (
         <Modal title="Install the Compute Blade agent" onClose={() => !busy && setOpen(false)}>
@@ -141,7 +141,20 @@ export default function Thermal({ d }: { d: Device }) {
         </Card>
       )}
 
-      {supported && !fan && leds.data?.config.profile === "blade" && <BladeInstall d={d} onDone={v.reload} />}
+      {supported && (status?.blade_version || (!fan && leds.data?.config.profile === "blade")) && (
+        <>
+          <BladeInstall d={d} onDone={v.reload} installed={status?.blade_version} latest={v.data.blade_latest} />
+          {status?.blade_version && (
+            <label className="flex items-start gap-2 px-1 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={!!p.blade_auto_update} onChange={(e) => edit((x) => ({ ...x, blade_auto_update: e.target.checked }))} />
+              <span>
+                Update the Compute Blade agent automatically when a newer release is published
+                <span className="block text-xs text-neutral-500">Checked about every six hours, never while thermal protection is active. Save the policy to apply.</span>
+              </span>
+            </label>
+          )}
+        </>
+      )}
 
       <Card>
         <CardHeader title="Fan" subtitle="Detected fan, and how it is controlled." action={<Fan className="size-5 text-neutral-400" />} />

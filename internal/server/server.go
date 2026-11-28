@@ -81,6 +81,7 @@ type Server struct {
 	cloudflareAPI    string
 	metrics          *metricsHistory
 	hist             *deviceHistory
+	blade            bladeReleases   // newest Compute Blade release and automatic updates; see bladeinstall.go
 	thermal          thermalStatuses // each agent's last thermal report; see thermalpolicy.go
 	wstats           *workerStats
 	logins           limiter

@@ -385,6 +385,9 @@ type ThermalPolicy struct {
 	Protect ThermalProtect `json:"protect"`
 	// Critical workers are never stopped, even if listed in Protect.Stop.
 	Critical []string `json:"critical,omitempty"`
+	// BladeAutoUpdate lets the server reinstall the Compute Blade agent when a newer release
+	// exists. It is a server-side choice; the agent ignores it.
+	BladeAutoUpdate bool `json:"blade_auto_update,omitempty"`
 }
 
 // ThermalEvent is something the thermal controller did by itself.
@@ -401,10 +404,12 @@ type ThermalStatus struct {
 	Mode      string   `json:"mode,omitempty"`
 	Target    int      `json:"target"` // duty the agent is applying; -1 when it leaves the fan alone
 	// Failsafe says why the fan was forced to full speed (sensor lost, fan write failed); empty when fine.
-	Failsafe   string         `json:"failsafe,omitempty"`
-	Protecting bool           `json:"protecting"`
-	Stopped    []string       `json:"stopped,omitempty"`
-	Events     []ThermalEvent `json:"events,omitempty"`
+	Failsafe   string `json:"failsafe,omitempty"`
+	Protecting bool   `json:"protecting"`
+	// BladeVersion is the installed compute-blade-agent package version; empty when it is not installed.
+	BladeVersion string         `json:"blade_version,omitempty"`
+	Stopped      []string       `json:"stopped,omitempty"`
+	Events       []ThermalEvent `json:"events,omitempty"`
 }
 
 // StaleServer is a server the agent ignored because it reported an older epoch than the agent

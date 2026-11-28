@@ -316,6 +316,7 @@ func (t *thermalCtl) Status() *api.ThermalStatus {
 		fi := t.fan.Info()
 		st.Fan = &fi
 	}
+	st.BladeVersion = bladeVersion()
 	return st
 }
 
@@ -688,4 +689,26 @@ func cmpRoot(r string) string {
 		return "/"
 	}
 	return r
+}
+
+var (
+	bladeVerMu  sync.Mutex
+	bladeVerAt  time.Time
+	bladeVerVal string
+)
+
+// bladeVersion is the installed compute-blade-agent package version, looked up at most every
+// five minutes ("" when dpkg or the package is missing).
+func bladeVersion() string {
+	bladeVerMu.Lock()
+	defer bladeVerMu.Unlock()
+	if time.Since(bladeVerAt) < 5*time.Minute {
+		return bladeVerVal
+	}
+	bladeVerAt = time.Now()
+	bladeVerVal = ""
+	if out, err := exec.Command("dpkg-query", "-W", "-f=${Version}", "compute-blade-agent").Output(); err == nil {
+		bladeVerVal = strings.TrimSpace(string(out))
+	}
+	return bladeVerVal
 }

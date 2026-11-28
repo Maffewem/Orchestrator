@@ -139,6 +139,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.streamLoop(ctx)
 	go a.statsLoop(ctx)
 	go a.dedicatedLoop(ctx)
+	a.initThermal()
 	go a.thermalLoop(ctx)
 
 	backoff := time.Second

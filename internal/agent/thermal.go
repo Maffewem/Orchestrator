@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -386,17 +387,100 @@ func (f *coolingFan) Info() api.FanInfo {
 func (f *coolingFan) Set(int) error  { return fmt.Errorf("read-only fan") }
 func (f *coolingFan) Release() error { return nil }
 
-// bladeFan drives a Compute Blade fan unit through bladectl (`set fan --percent N`, `set fan --auto`), because the fan unit is not a
-// Linux hwmon device. The command lines are configurable (ORCH_BLADE_FAN_SET with {percent},
-// ORCH_BLADE_FAN_RELEASE) because they could not be checked against real hardware.
+// bladeFan drives a Compute Blade fan unit through bladectl, because the fan unit is not a
+// Linux hwmon device. The commands match bladectl --help (`set fan --percent N`, `set fan
+// --auto`) and can be overridden (ORCH_BLADE_FAN_SET with {percent}, ORCH_BLADE_FAN_RELEASE).
+// Readings come from `get fan` ("5118 RPM (40%)") and `get temp` ("41°C"), cached for a few
+// seconds so every heartbeat does not run a process.
 type bladeFan struct {
 	bin, set, release string
-	last              int
+
+	mu        sync.Mutex
+	last      int // duty we last set; -1 when none
+	rpm, pct  int
+	temp      float64
+	readAt    time.Time
+	readEvery time.Duration
+}
+
+var (
+	bladeFanRE  = regexp.MustCompile(`(\d+)\s*RPM\s*\((\d+)%\)`)
+	bladeTempRE = regexp.MustCompile(`(-?\d+(?:\.\d+)?)\s*°?C`)
+)
+
+// refresh reads the fan and temperature if the cache is stale.
+func (f *bladeFan) refresh() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	every := f.readEvery
+	if every == 0 {
+		every = 10 * time.Second
+	}
+	if time.Since(f.readAt) < every {
+		return
+	}
+	f.readAt = time.Now()
+	f.rpm, f.pct, f.temp = 0, -1, 0
+	if out, err := bladectlOutput(f.bin, "get", "fan"); err == nil {
+		if m := bladeFanRE.FindStringSubmatch(out); m != nil {
+			f.rpm, _ = strconv.Atoi(m[1])
+			f.pct, _ = strconv.Atoi(m[2])
+		}
+	}
+	if out, err := bladectlOutput(f.bin, "get", "temp"); err == nil {
+		if m := bladeTempRE.FindStringSubmatch(out); m != nil {
+			f.temp, _ = strconv.ParseFloat(m[1], 64)
+		}
+	}
+}
+
+// Temp is the temperature bladectl reports, for the device's sensor list.
+func (f *bladeFan) Temp() (string, float64, bool) {
+	f.refresh()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return "Compute Blade", f.temp, f.temp > 0 && f.temp < 200
 }
 
 func (f *bladeFan) Info() api.FanInfo {
-	return api.FanInfo{Driver: "bladectl", Name: "Compute Blade fan unit", Controllable: true, Percent: f.last,
-		Note: "Commands match bladectl --help; not yet tried against a running fan unit"}
+	f.refresh()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return api.FanInfo{Driver: "bladectl", Name: "Compute Blade fan unit", Controllable: true, Percent: f.pct, RPM: f.rpm,
+		Note: "Controlled through bladectl; tested on a blade with the smart fan unit"}
+}
+
+// bladectlEnv makes bladectl find the blade agent. The agent writes its config for root, so a
+// root process must look there even when HOME is unset (systemd) or someone else's (sudo), and
+// the config must name the socket as a unix:// address, which some agent versions do not write.
+func bladectlEnv() []string {
+	if os.Geteuid() != 0 {
+		return os.Environ()
+	}
+	fixBladectlConfig("/root/.config/bladectl/config.yaml")
+	return append(os.Environ(), "HOME=/root")
+}
+
+// fixBladectlConfig rewrites `server: /path.sock` to `server: unix:///path.sock`.
+func fixBladectlConfig(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	re := regexp.MustCompile(`(?m)^(\s*server:\s*)(/\S+)\s*$`)
+	if !re.Match(b) {
+		return
+	}
+	_ = os.WriteFile(path, re.ReplaceAll(b, []byte("${1}unix://${2}")), 0o600)
+}
+
+func bladectlOutput(bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = bladectlEnv()
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func (f *bladeFan) run(line string) error {
@@ -404,27 +488,36 @@ func (f *bladeFan) run(line string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command configured")
 	}
-	cmd := exec.Command(args[0], args[1:]...)
-	// bladectl finds the blade agent through ~/.config/bladectl/config.yaml, which the blade
-	// agent writes for root. Under systemd (or sudo that keeps the caller's HOME) it would
-	// otherwise look in the wrong place and fail with "produced zero addresses".
-	if os.Geteuid() == 0 {
-		cmd.Env = append(os.Environ(), "HOME=/root")
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Env = bladectlEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
+	f.mu.Lock()
+	f.readAt = time.Time{} // re-read the fan after a change
+	f.mu.Unlock()
 	return nil
 }
+
 func (f *bladeFan) Set(pct int) error {
 	if err := f.run(strings.ReplaceAll(f.set, "{percent}", strconv.Itoa(pct))); err != nil {
 		return err
 	}
+	f.mu.Lock()
 	f.last = pct
+	f.mu.Unlock()
 	return nil
 }
-func (f *bladeFan) Release() error { f.last = -1; return f.run(f.release) }
+
+func (f *bladeFan) Release() error {
+	f.mu.Lock()
+	f.last = -1
+	f.mu.Unlock()
+	return f.run(f.release)
+}
 
 // pwmFan drives a fan wired to a kernel PWM channel through /sys/class/pwm, such as the
 // standard Compute Blade fan unit (GPIO12/13 in alternate PWM mode, which needs the
@@ -510,7 +603,7 @@ func detectFan(root string) fanDriver {
 		if rel == "" {
 			rel = bin + " set fan --auto"
 		}
-		return &bladeFan{bin: bin, set: set, release: rel, last: -1}
+		return &bladeFan{bin: bin, set: set, release: rel, last: -1, pct: -1}
 	}
 	cool, _ := filepath.Glob(filepath.Join(root, "sys/class/thermal/cooling_device*"))
 	for _, d := range cool {
@@ -566,9 +659,12 @@ func (a *Agent) hottest() (float64, bool) {
 	return m, m > 0
 }
 
+// initThermal builds the controller before anything reads it; thermalLoop then runs it.
+func (a *Agent) initThermal() {
+	a.thermal = newThermalCtl(filepath.Dir(a.cfg.StatePath), a.hottest, detectFan(cmpRoot(a.cfg.HostRoot)), dockerWork{a.docker})
+}
+
 func (a *Agent) thermalLoop(ctx context.Context) {
-	dir := filepath.Dir(a.cfg.StatePath)
-	a.thermal = newThermalCtl(dir, a.hottest, detectFan(cmpRoot(a.cfg.HostRoot)), dockerWork{a.docker})
 	tk := time.NewTicker(thermalTick)
 	defer tk.Stop()
 	for {

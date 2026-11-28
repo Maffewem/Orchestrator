@@ -203,3 +203,43 @@ func TestHwmonAndPWMDrivers(t *testing.T) {
 		t.Fatal("pwm set failed")
 	}
 }
+
+func TestBladectlParsingAndConfigFix(t *testing.T) {
+	if m := bladeFanRE.FindStringSubmatch("5118 RPM (40%)\n"); m == nil || m[1] != "5118" || m[2] != "40" {
+		t.Fatalf("fan: %v", m)
+	}
+	if m := bladeTempRE.FindStringSubmatch("41°C\n"); m == nil || m[1] != "41" {
+		t.Fatalf("temp: %v", m)
+	}
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	os.WriteFile(p, []byte("blades:\n    - name: CM5\n      blade:\n        server: /tmp/compute-blade-agent.sock\ncurrent-blade: CM5\n"), 0o600)
+	fixBladectlConfig(p)
+	b, _ := os.ReadFile(p)
+	if !strings.Contains(string(b), "server: unix:///tmp/compute-blade-agent.sock") {
+		t.Fatalf("not fixed: %s", b)
+	}
+	fixBladectlConfig(p) // idempotent
+	b2, _ := os.ReadFile(p)
+	if string(b) != string(b2) {
+		t.Fatal("second fix changed the file")
+	}
+}
+
+func TestBladeFanReadsThroughFakeBladectl(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bladectl")
+	os.WriteFile(bin, []byte("#!/bin/sh\ncase \"$*\" in\n\"get fan\") echo '5118 RPM (40%)';;\n\"get temp\") echo '41°C';;\n\"set fan --percent 80\") echo ok;;\n*) echo bad \"$*\"; exit 1;;\nesac\n"), 0o755)
+	f := &bladeFan{bin: bin, set: bin + " set fan --percent {percent}", release: bin + " set fan --auto", last: -1, pct: -1}
+	if i := f.Info(); i.RPM != 5118 || i.Percent != 40 {
+		t.Fatalf("info %+v", i)
+	}
+	if _, c, ok := f.Temp(); !ok || c != 41 {
+		t.Fatalf("temp %v %v", c, ok)
+	}
+	if err := f.Set(80); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Release(); err == nil {
+		t.Fatal("fake rejects --auto, so Release must report the error")
+	}
+}

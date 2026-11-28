@@ -16,7 +16,7 @@ import (
 // LED and for stealth mode. There is no per-colour command, so this profile offers only Identify and
 // Lights off: no colours, no brightness and no warning rules.
 
-const bladeCM4Note = "On a Compute Blade with a CM4, Identify and Lights off work through the Compute Blade agent. Colours and warnings are not available."
+const bladeCM4Note = "On a CM4, Identify and Lights off are available. Colours and warning rules need a CM5."
 
 const bladeCtlMissingNote = "The Compute Blade agent (bladectl) is not installed on this device. Install it from the Thermal tab to get Identify and Lights off here."
 

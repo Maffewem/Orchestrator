@@ -202,15 +202,14 @@ function LEDCard({ d }: { d: Device }) {
       <CardHeader title="LEDs" subtitle="Show a high temperature, CPU, memory or disk reading on the device's lights." />
       <div className="space-y-6 p-5">
         <section className="space-y-3">
-          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : cm4Blade ? "Identify and Lights off work through the Compute Blade agent. Colours and warnings are not available on a CM4." : "Raspberry Pi: the green activity and red power lights."}>
+          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : cm4Blade ? "On a CM4, Identify and Lights off are available. Colours and warning rules need a CM5." : "Raspberry Pi: the green activity and red power lights."}>
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
               {!chosen && <option value="">Choose…</option>}
               <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi{profileInfo("pi")?.available === false ? " (not available here)" : ""}</option>
               <option value="blade" disabled={profileInfo("blade")?.available === false && cfg.profile !== "blade"}>
                 Compute Blade{profileInfo("blade")?.available === false ? " (not available here)" : ""}
               </option>
-              <option value="blade-cm4">Compute Blade on a CM4 (no lights)</option>
-              <option value="blade-cm4">Compute Blade (CM4, no lights)</option>
+              <option value="blade-cm4">Compute Blade (CM4)</option>
             </select>
           </Field>
           {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}
@@ -219,7 +218,7 @@ function LEDCard({ d }: { d: Device }) {
             <details className="text-xs text-neutral-500">
               <summary className="cursor-pointer">About Compute Blade lights (experimental)</summary>
               <p className="mt-1">
-                The two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. This has had little testing on real blades, and CM4 blades are not supported yet.
+                The two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. This has had little testing on real blades. On a CM4 blade, choose Compute Blade (CM4).
               </p>
             </details>
           )}

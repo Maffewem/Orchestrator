@@ -10,9 +10,9 @@ const (
 	// LEDProfileBlade is reserved for Compute Blade style carriers, whose LEDs are not on the
 	// kernel's LED class. It is a hook only: see ledProfiles in the agent.
 	LEDProfileBlade = "blade"
-	// LEDProfileBladeCM4 marks a Compute Blade on a CM4. Its LEDs are not supported (they need the
-	// CM5's RP1 chip), but choosing it tells the dashboard the device is a blade, which is what the
-	// Thermal tab uses to offer the blade agent.
+	// LEDProfileBladeCM4 is a Compute Blade on a CM4. Its two LEDs sit behind the Compute Blade agent, so the
+	// dashboard offers Identify and Lights off (through bladectl) but no colours or warning rules; choosing it
+	// also tells the dashboard the device is a blade, which the Thermal tab uses to offer the blade agent.
 	LEDProfileBladeCM4 = "blade-cm4"
 )
 

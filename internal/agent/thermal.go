@@ -586,8 +586,8 @@ func detectFan(root string) fanDriver {
 		}
 	}
 	pwms, _ := filepath.Glob(filepath.Join(root, "sys/class/hwmon/hwmon*/pwm1"))
-	for _, p := range pwms {
-		dir := filepath.Dir(p)
+	if len(pwms) > 0 { // the first one; a device with several fans is not handled yet
+		dir := filepath.Dir(pwms[0])
 		name := readTrim(filepath.Join(dir, "name"))
 		if name == "" {
 			name = "fan"

@@ -215,13 +215,14 @@ function LEDCard({ d }: { d: Device }) {
               ))}
             </ul>
           )}
-          <Field label="Type of device" hint="Raspberry Pi: the green activity and red power lights. Compute Blade: the two coloured lights on the blade (a Pi 5 or CM5 is needed).">
+          <Field label="Type of device" hint="Raspberry Pi: the green activity and red power lights. Compute Blade: the two coloured lights on the blade (a Pi 5 or CM5 is needed). Compute Blade on a CM4 has no lights to drive, but marks the device as a blade for fan control.">
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
               {!chosen && <option value="">Choose a type of device…</option>}
               <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi (activity and power lights){profileInfo("pi")?.available === false ? " – not available on this device" : ""}</option>
               <option value="blade" disabled={profileInfo("blade")?.available === false && cfg.profile !== "blade"}>
                 Compute Blade lights (CM5, experimental){profileInfo("blade")?.available === false ? " – not available on this device" : ""}
               </option>
+              <option value="blade-cm4">Compute Blade (CM4, no lights)</option>
             </select>
           </Field>
           {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}

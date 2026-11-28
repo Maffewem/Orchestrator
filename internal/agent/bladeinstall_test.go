@@ -40,13 +40,13 @@ func TestInstallBlade(t *testing.T) {
 		t.Skip("no dpkg on this machine")
 	}
 	out, err := installBlade(context.Background(), srv.Client(), srv.URL+"/release", "arm64", run)
-	if err != nil || !strings.Contains(out, "v9.9.9") || len(ran) != 2 || !strings.HasPrefix(ran[0], "dpkg -i ") || !strings.Contains(ran[0], "compute-blade-agent_9.9.9_linux_arm64.deb") || strings.Contains(ran[0], "amd64") || !strings.Contains(ran[1], "enable --now compute-blade-agent.service") {
+	if err != nil || !strings.Contains(out, "v9.9.9") || len(ran) != 2 || !strings.HasPrefix(ran[0], "dpkg -i ") || strings.Contains(ran[0], "bladectl") || !strings.Contains(ran[0], "compute-blade-agent_9.9.9_linux_arm64.deb") || strings.Contains(ran[0], "amd64") || !strings.Contains(ran[1], "enable --now compute-blade-agent.service") {
 		t.Fatalf("out %q err %v ran %v", out, err, ran)
 	}
 	// A release with only the bladectl package (which carries the agent) installs that one.
 	ran = nil
 	only = true
-	if _, err := installBlade(context.Background(), srv.Client(), srv.URL+"/release", "arm64", run); err != nil || len(ran) != 2 || strings.Contains(ran[0], "compute-blade-agent_") {
+	if _, err := installBlade(context.Background(), srv.Client(), srv.URL+"/release", "arm64", run); err != nil || len(ran) != 2 || !strings.Contains(ran[0], "bladectl_9.9.9") {
 		t.Fatalf("bladectl-only release: %v %v", err, ran)
 	}
 	only = false

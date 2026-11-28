@@ -237,7 +237,6 @@ export interface ThermalPolicy {
   protect: { enabled: boolean; temp_c: number; for_seconds: number; resume_below_c: number; fan_full: boolean; stop?: string[] };
   critical?: string[];
   blade_auto_update?: boolean;
-  is_blade?: boolean;
 }
 export interface ThermalStatus {
   fan?: FanInfo; blade_version?: string; policy_rev: number; mode?: string; target: number; failsafe?: string; protecting: boolean; stopped?: string[];
@@ -312,7 +311,7 @@ export interface LEDRule {
   crit: number;
 }
 export interface LEDConfig {
-  profile: "pi" | "blade";
+  profile: "pi" | "blade" | "blade-cm4";
   enabled: boolean;
   /** Keep every LED of the profile off. */
   stealth?: boolean;

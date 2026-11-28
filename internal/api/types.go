@@ -388,9 +388,6 @@ type ThermalPolicy struct {
 	// BladeAutoUpdate lets the server reinstall the Compute Blade agent when a newer release
 	// exists. It is a server-side choice; the agent ignores it.
 	BladeAutoUpdate bool `json:"blade_auto_update,omitempty"`
-	// IsBlade marks the device as a Compute Blade (CM4 or CM5), so the dashboard offers the
-	// blade agent install. It does not depend on the LED profile, which needs a CM5. Server-side only.
-	IsBlade bool `json:"is_blade,omitempty"`
 }
 
 // ThermalEvent is something the thermal controller did by itself.

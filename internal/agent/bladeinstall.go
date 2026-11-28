@@ -70,15 +70,17 @@ func installBlade(ctx context.Context, hc *http.Client, apiURL, arch string, run
 		}
 		return nil
 	}
+	// The release ships bladectl's package, which also carries the agent and its service; a
+	// separate compute-blade-agent package is installed too when one exists.
 	agent, ctl := pick("compute-blade-agent"), pick("bladectl")
-	if agent == nil || ctl == nil {
+	if ctl == nil {
 		var names []string
 		for _, as := range rel.Assets {
 			if strings.HasSuffix(as.Name, ".deb") {
 				names = append(names, as.Name)
 			}
 		}
-		return "", fmt.Errorf("release %s has no %s packages for both the agent and bladectl (.deb files: %s)", rel.Tag, debArch, strings.Join(names, ", "))
+		return "", fmt.Errorf("release %s has no bladectl %s package (.deb files: %s)", rel.Tag, debArch, strings.Join(names, ", "))
 	}
 	dir, err := os.MkdirTemp("", "blade-install")
 	if err != nil {
@@ -86,7 +88,11 @@ func installBlade(ctx context.Context, hc *http.Client, apiURL, arch string, run
 	}
 	defer os.RemoveAll(dir)
 	var files []string
-	for _, as := range []*releaseAsset{agent, ctl} {
+	pkgs := []*releaseAsset{ctl}
+	if agent != nil {
+		pkgs = []*releaseAsset{agent, ctl}
+	}
+	for _, as := range pkgs {
 		want, ok := strings.CutPrefix(as.Digest, "sha256:")
 		if !ok || len(want) != 64 {
 			return "", fmt.Errorf("GitHub gave no SHA-256 for %s, so it was not installed", as.Name)

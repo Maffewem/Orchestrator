@@ -32,16 +32,8 @@ export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged
   if (!isAdmin || d.status !== "online") return null;
   const info = d.host.identify;
   // The agent says whether it found an LED it can flash. Without an answer (an older agent) the capability decides.
-  if (info ? !info.available : !hasCap(d, "led")) {
-    // The device page says why; the crowded list stays quiet.
-    if (compact) return null;
-    return (
-      // The reason is in the Hardware tab's LED section; the header keeps to a short tooltip.
-      <Button icon={<Lightbulb className="size-4" />} disabled title={info ? "Not available on this device. The Hardware tab says why." : "Update the agent to use Identify."}>
-        Identify
-      </Button>
-    );
-  }
+  // Nothing at all where the device cannot identify: the Hardware tab's LED section says why.
+  if (info ? !info.available : !hasCap(d, "led")) return null;
   return (
     <Button
       icon={<Lightbulb className="size-4" />}
@@ -56,9 +48,9 @@ export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged
           else await api.identifyDevice(d.id);
           onChanged();
         } catch (err) {
-          // The reason lives in the Hardware tab's notice; a long technical message does not belong in a toast.
+          // The details live in the Hardware tab; a toast stays short.
           const m = errText(err);
-          notify(m.length > 90 ? "Identify isn't available on this device. The Hardware tab says why." : m);
+          notify(m.length > 60 ? "That didn't work. The Hardware tab has the details." : m);
         } finally {
           setBusy(false);
         }
@@ -210,7 +202,7 @@ function LEDCard({ d }: { d: Device }) {
       <CardHeader title="LEDs" subtitle="Show a high temperature, CPU, memory or disk reading on the device's lights." />
       <div className="space-y-6 p-5">
         <section className="space-y-3">
-          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : cm4Blade ? "A Compute Blade on a CM4 has no lights to control. Choosing it marks the device as a blade for fan control." : "Raspberry Pi: the green activity and red power lights."}>
+          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : cm4Blade ? "Identify and Lights off work through the Compute Blade agent. Colours and warnings are not available on a CM4." : "Raspberry Pi: the green activity and red power lights."}>
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
               {!chosen && <option value="">Choose…</option>}
               <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi{profileInfo("pi")?.available === false ? " (not available here)" : ""}</option>
@@ -222,6 +214,7 @@ function LEDCard({ d }: { d: Device }) {
             </select>
           </Field>
           {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}
+          {cm4Blade && status.note && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{status.note}</p>}
           {blade && !unavailableReason && (
             <details className="text-xs text-neutral-500">
               <summary className="cursor-pointer">About Compute Blade lights (experimental)</summary>
@@ -230,7 +223,7 @@ function LEDCard({ d }: { d: Device }) {
               </p>
             </details>
           )}
-          {cm4Blade ? null : !chosen ? (
+          {!chosen ? (
             <p className="text-sm text-neutral-500">Choose a device type to see its lights.</p>
           ) : !profileSaved ? (
             <p className="text-sm text-neutral-500">Save to see this device type's lights.</p>
@@ -304,11 +297,14 @@ function LEDCard({ d }: { d: Device }) {
               )}
             </section>
 
-            <section className="flex items-center justify-between gap-4">
-              <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light off. Identify still works.</span></span>
-              <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
-            </section>
           </>
+        )}
+
+        {chosen && (
+          <section className="flex items-center justify-between gap-4">
+            <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light off. Identify still works.</span></span>
+            <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
+          </section>
         )}
 
         {error && <ErrorNote>{error}</ErrorNote>}

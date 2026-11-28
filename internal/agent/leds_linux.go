@@ -44,13 +44,8 @@ var ledProfiles = map[string]func(root string) ledDriver{
 	api.LEDProfileBlade: func(string) ledDriver {
 		return newBladeLEDs(func() bool { _, err := os.Stat(bladePIODev); return err == nil }, rp1Opener)
 	},
-	api.LEDProfileBladeCM4: func(string) ledDriver {
-		return unsupportedLEDs{note: bladeCM4Note}
-	},
+	api.LEDProfileBladeCM4: func(string) ledDriver { return newBladectlLEDs() },
 }
-
-// bladeCM4Note is shown for the CM4 blade type: it can be chosen, it just has no lights to drive.
-const bladeCM4Note = "LEDs are not supported on a Compute Blade with a CM4 (they need the CM5's RP1 chip). Choosing this type still lets the dashboard treat the device as a Compute Blade for fan control."
 
 type unsupportedLEDs struct{ note string }
 
@@ -246,6 +241,12 @@ func newLEDCtl(dir, root string, sample func() map[string]float64) *ledCtl {
 	c := &ledCtl{path: filepath.Join(dir, "leds.json"), root: root, sample: sample, state: map[string]string{}, identify: map[string]bool{}}
 	if b, err := os.ReadFile(c.path); err == nil {
 		c.configured = json.Unmarshal(b, &c.cfg) == nil
+	}
+	// A blade chosen on a device without the PIO block (a CM4) can only be the CM4 blade type.
+	if c.cfg.Profile == api.LEDProfileBlade {
+		if _, err := os.Stat(bladePIODev); err != nil {
+			c.cfg.Profile = api.LEDProfileBladeCM4
+		}
 	}
 	c.useProfile()
 	return c

@@ -456,6 +456,10 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		gcancel()
 	case api.ActionDevicePower:
 		output, err = a.powerAction(c)
+	case api.ActionBladeInstall:
+		bctx, bcancel := context.WithTimeout(ctx, 10*time.Minute)
+		output, err = a.bladeInstall(bctx, c)
+		bcancel()
 	case api.ActionImageFlash, api.ActionBootGet, api.ActionBootSet:
 		ictx, icancel := context.WithTimeout(ctx, 6*time.Hour) // large images over a slow link
 		output, err = a.imageAction(ictx, c)

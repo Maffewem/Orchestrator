@@ -149,6 +149,7 @@ const (
 	CapDedicatedRelease = "dedicated-release"  // stopping or removing a worker also removes the device's access address
 	CapDedicatedVLAN    = "dedicated-vlan"     // DedicatedIP.VLAN (an older agent would ignore it and use the untagged network)
 	CapDedicatedIP      = "dedicated-ip"       // deploy with DeploySpec.Dedicated, and network.check
+	CapBladeInstall     = "blade-install"      // blade.install: install Uptime Lab's Compute Blade agent and bladectl
 	CapThermal          = "thermal"            // fan control and thermal protection (thermal.go)
 	CapDisks            = "disks"              // disk.list/format/partition/mount/unmount and share.mount/unmount
 	CapLimits           = "limits"             // container.update, and DeploySpec.MaxRetries / MemoryMB
@@ -568,6 +569,9 @@ const (
 	// disks and then asks systemd. The result is reported before any of that starts, because the machine may be
 	// the one the server runs on.
 	ActionDevicePower = "device.power"
+	// ActionBladeInstall downloads the latest Compute Blade agent and bladectl packages from the
+	// project's GitHub release, checks their SHA-256 and installs them (Debian-based, arm64).
+	ActionBladeInstall = "blade.install"
 )
 
 // Image is a gold image stored on the server: a raw disk image, optionally compressed.

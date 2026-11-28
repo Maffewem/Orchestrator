@@ -1654,6 +1654,7 @@ export const api = {
   connectivity: () => request<ConnView>("GET", "/api/connectivity"),
   setAgentURLs: (urls: string[]) => request<{ agent_urls: string[] }>("PUT", "/api/settings/agent-urls", { urls }),
   setSSLMode: (mode: "http" | "dns") => request<{ ssl_mode: string }>("PUT", "/api/settings/ssl", { mode }),
+  installBladeAgent: (id: string, confirm: string) => request<Command>("POST", `/api/devices/${id}/blade/install`, { confirm }),
   thermal: (id: string) => request<ThermalView>("GET", `/api/devices/${id}/thermal`),
   setThermal: (id: string, p: ThermalPolicy) => request<ThermalView>("PUT", `/api/devices/${id}/thermal`, p),
   setTemperature: (b: { warn_c: number; crit_c: number }) => request<Settings["temperature"]>("PUT", "/api/settings/temperature", b),

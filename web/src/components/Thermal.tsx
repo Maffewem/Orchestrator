@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Fan, ThermometerSun } from "lucide-react";
 import { api, type Device, type ThermalPolicy } from "../api";
-import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, inputClass } from "./ui";
+import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, Modal, inputClass } from "./ui";
+import { waitFor } from "./ContainerTable";
 import { confirmDialog, notify } from "./dialogs";
 import { usePoll } from "../lib";
 
@@ -12,6 +13,57 @@ const defaultCurve = [
   { c: 80, pct: 100 },
 ];
 
+/** Offered on a device whose LED profile says it is a Compute Blade but that has no blade agent yet. */
+function BladeInstall({ d, onDone }: { d: Device; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await waitFor((await api.installBladeAgent(d.id, name)).id);
+      if (r.status === "failed") throw new Error(r.error ?? "The install failed");
+      notify(r.output ?? "Installed.", "success");
+      setOpen(false);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card>
+      <CardHeader title="Compute Blade agent" subtitle="This device is set up as a Compute Blade, but no fan controller was found." />
+      <div className="space-y-3 p-5 text-sm">
+        <p className="text-neutral-600">
+          Fan speed and the fan unit's temperature come from Uptime Lab's Compute Blade agent and <code>bladectl</code>. The device can download and install them from the project's latest GitHub release.
+        </p>
+        <Button variant="primary" onClick={() => setOpen(true)}>Install the Compute Blade agent…</Button>
+      </div>
+      {open && (
+        <Modal title="Install the Compute Blade agent" onClose={() => !busy && setOpen(false)}>
+          <div className="space-y-4 text-sm">
+            <p>
+              {d.name} will download the latest <code>compute-blade-agent</code> and <code>bladectl</code> Debian packages from the compute-blade-community GitHub release, check their SHA-256 against GitHub's, install them as root and start the <code>compute-blade-agent</code> service. This needs a Debian-based system (such as Raspberry Pi OS) running the Orchestrator agent directly, not in a container.
+            </p>
+            <Field label={`Type ${d.name} to confirm`}>
+              <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+            </Field>
+            {error && <ErrorNote>{error}</ErrorNote>}
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+              <Button variant="primary" loading={busy} disabled={name.trim() !== d.name} onClick={go}>Install</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </Card>
+  );
+}
+
 /** Fan control and thermal protection for one device (admin only). */
 export default function Thermal({ d }: { d: Device }) {
   const v = usePoll(() => api.thermal(d.id), 5000, [d.id]);
@@ -19,6 +71,7 @@ export default function Thermal({ d }: { d: Device }) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const leds = usePoll(() => api.leds(d.id).catch(() => null), 60000, [d.id]);
 
   useEffect(() => {
     if (v.data && !dirty) setP(v.data.policy);
@@ -87,6 +140,8 @@ export default function Thermal({ d }: { d: Device }) {
           <div className="px-5 py-3 text-sm">Fan forced to full speed as a precaution: {status.failsafe}.</div>
         </Card>
       )}
+
+      {supported && !fan && leds.data?.config.profile === "blade" && <BladeInstall d={d} onDone={v.reload} />}
 
       <Card>
         <CardHeader title="Fan" subtitle="Detected fan, and how it is controlled." action={<Fan className="size-5 text-neutral-400" />} />

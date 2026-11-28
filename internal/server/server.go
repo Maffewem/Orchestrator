@@ -332,6 +332,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/devices", s.handleListDevices)
 	admin("GET /api/devices/{id}", s.handleGetDevice)
 	admin("GET /api/devices/{id}/metrics", s.handleDeviceMetrics)
+	admin("POST /api/devices/{id}/blade/install", s.handleBladeInstall)
 	admin("GET /api/devices/{id}/thermal", s.handleGetThermal)
 	admin("PUT /api/devices/{id}/thermal", s.handleSetThermal)
 	admin("GET /api/devices/{id}/workers/{name}/metrics", s.handleWorkerMetrics)

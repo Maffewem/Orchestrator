@@ -80,3 +80,26 @@ func TestThermalRoundTrip(t *testing.T) {
 		t.Fatalf("no thermal event in Activity: %+v", ev)
 	}
 }
+
+func TestBladeInstallRequestIsGuarded(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("blade-2")
+	path := "/api/devices/" + reg.DeviceID + "/blade/install"
+	hb := api.HeartbeatRequest{Host: api.HostInfo{Capabilities: []string{api.CapBladeInstall}}}
+	h.do("POST", "/api/agent/heartbeat", reg.AgentToken, hb, nil)
+	if code := h.do("POST", path, h.makeUser("operator2", "operator"), map[string]string{"confirm": "blade-2"}, nil); code != 403 {
+		t.Fatalf("operator got %d", code)
+	}
+	if code := h.do("POST", path, adminToken, map[string]string{"confirm": "nope"}, nil); code != 400 {
+		t.Fatalf("wrong name got %d", code)
+	}
+	var cmd api.Command
+	if code := h.do("POST", path, adminToken, map[string]string{"confirm": "blade-2"}, &cmd); code != 202 || cmd.Action != api.ActionBladeInstall || cmd.Args["confirm"] != "install" {
+		t.Fatalf("install: %d %+v", code, cmd)
+	}
+	var res api.HeartbeatResponse
+	h.do("POST", "/api/agent/heartbeat", reg.AgentToken, hb, &res)
+	if len(res.Commands) != 1 || res.Commands[0].Action != api.ActionBladeInstall {
+		t.Fatalf("agent did not get the command: %+v", res.Commands)
+	}
+}

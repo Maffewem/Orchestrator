@@ -418,6 +418,12 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: set boot order to %s %s on %s", c.Args["by"], c.Args["order"], state, d.Name))
 	case api.ActionDevicePower:
 		s.powerResult(r.Context(), d, c, res)
+	case api.ActionBladeInstall:
+		state, level := "succeeded", "info"
+		if !res.OK {
+			state, level = "failed ("+res.Error+")", "error"
+		}
+		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: installing the Compute Blade agent on %s %s", c.Args["by"], d.Name, state))
 	case api.ActionRemove:
 		if !res.OK {
 			s.event(r.Context(), d.ID, "error", "container.remove", fmt.Sprintf("Removing %s failed: %s", c.Target, res.Error))

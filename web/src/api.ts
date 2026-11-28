@@ -311,7 +311,7 @@ export interface LEDRule {
   crit: number;
 }
 export interface LEDConfig {
-  profile: "pi" | "blade" | "blade-cm4";
+  profile: "pi" | "blade";
   enabled: boolean;
   /** Keep every LED of the profile off. */
   stealth?: boolean;
@@ -336,7 +336,7 @@ export interface LEDStatus {
   /** False until a profile has been chosen for this device. */
   configured?: boolean;
   /** Which profiles this device can use, and why not. */
-  profiles?: { id: string; available: boolean; reason?: string }[];
+  profiles?: { id: string; available: boolean; reason?: string; colours?: boolean }[];
   leds: LED[];
   config: LEDConfig;
   values?: Partial<Record<LEDMetric, number>>;

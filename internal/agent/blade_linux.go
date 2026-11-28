@@ -77,7 +77,7 @@ type bladeLEDs struct {
 
 func newBladeLEDs(devExists func() bool, open func() (pixelWriter, error)) ledDriver {
 	if !devExists() {
-		return unsupportedLEDs{note: "These lights need a Pi 5 or CM5 (no " + bladePIODev + " on this device). On a CM4 blade, choose Compute Blade (CM4)."}
+		return unsupportedLEDs{note: "These lights need a Pi 5 or CM5 (no " + bladePIODev + " on this device)."}
 	}
 	return &bladeLEDs{open: open}
 }

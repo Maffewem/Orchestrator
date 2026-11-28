@@ -141,7 +141,7 @@ export default function Thermal({ d }: { d: Device }) {
         </Card>
       )}
 
-      {supported && (status?.blade_version || (!fan && (leds.data?.config.profile === "blade" || leds.data?.config.profile === "blade-cm4"))) && (
+      {supported && (status?.blade_version || (!fan && (leds.data?.config.profile === "blade"))) && (
         <>
           <BladeInstall d={d} onDone={v.reload} installed={status?.blade_version} latest={v.data.blade_latest} />
           {status?.blade_version && (

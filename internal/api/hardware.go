@@ -7,12 +7,11 @@ const (
 	// LEDProfilePi uses the kernel's LED class (/sys/class/leds): the activity and power LED
 	// of a Raspberry Pi, and any other LED the board's device tree exposes.
 	LEDProfilePi = "pi"
-	// LEDProfileBlade is reserved for Compute Blade style carriers, whose LEDs are not on the
-	// kernel's LED class. It is a hook only: see ledProfiles in the agent.
+	// LEDProfileBlade is a Compute Blade carrier, whose LEDs are not on the kernel's LED class. The agent
+	// picks the driver: PIO colours on a CM5, bladectl (Identify and Lights off) on a CM4.
 	LEDProfileBlade = "blade"
-	// LEDProfileBladeCM4 is a Compute Blade on a CM4. Its two LEDs sit behind the Compute Blade agent, so the
-	// dashboard offers Identify and Lights off (through bladectl) but no colours or warning rules; choosing it
-	// also tells the dashboard the device is a blade, which the Thermal tab uses to offer the blade agent.
+	// LEDProfileBladeCM4 is the former CM4-only blade type. It is no longer offered: the agent turns a saved
+	// "blade-cm4" into LEDProfileBlade, which drives a CM4 through bladectl and a CM5 through its PIO block.
 	LEDProfileBladeCM4 = "blade-cm4"
 )
 
@@ -73,6 +72,8 @@ type LEDProfileInfo struct {
 	ID        string `json:"id"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	// Colours is true when this type's lights can show colours and warning rules on this device.
+	Colours bool `json:"colours,omitempty"`
 }
 
 // LEDStatus is the agent's answer to led.list.

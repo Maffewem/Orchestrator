@@ -132,7 +132,7 @@ func TestIdentifyAndBladeHook(t *testing.T) {
 		t.Fatalf("not restored after identify: %q", got)
 	}
 	c.setConfig(api.LEDConfig{Profile: "blade", Enabled: true})
-	if st := c.list(); st.Supported || !strings.Contains(st.Note, "/dev/pio0") {
+	if st := c.list(); st.Supported || !strings.Contains(st.Note, "bladectl") {
 		t.Fatalf("blade profile should say it is not supported: %+v", st)
 	}
 	if _, _, err := c.identifyStart(5, nil); err == nil {
@@ -558,9 +558,12 @@ func TestIdentifyInfo(t *testing.T) {
 	if in := a.identifyInfo(); in.Available || in.Reason == "" {
 		t.Fatalf("a device with no LEDs must say why: %+v", in)
 	}
-	// A blade profile without /dev/pio0 (a CM4 blade) is unsupported and says so.
+	// A blade without /dev/pio0 (a CM4) goes through bladectl, so without it Identify says what to install.
 	a.devhw.leds.setConfig(api.LEDConfig{Profile: "blade", Enabled: true})
-	if in := a.identifyInfo(); in.Available || !strings.Contains(in.Reason, "/dev/pio0") {
+	if _, err := os.Stat(bladePIODev); err == nil {
+		t.Skip("this machine has /dev/pio0")
+	}
+	if in := a.identifyInfo(); in.Available || !strings.Contains(in.Reason, "bladectl") {
 		t.Fatalf("blade without PIO: %+v", in)
 	}
 }
@@ -600,11 +603,11 @@ func TestLEDProfilesAndConfigured(t *testing.T) {
 	if st.Configured {
 		t.Fatal("a device nobody has configured must say so")
 	}
-	if len(st.Profiles) != 3 || !st.Profiles[0].Available {
+	if len(st.Profiles) != 2 || !st.Profiles[0].Available || !st.Profiles[1].Available {
 		t.Fatalf("profiles: %+v", st.Profiles)
 	}
-	if _, err := os.Stat(bladePIODev); err != nil && (st.Profiles[1].Available || st.Profiles[1].Reason == "") {
-		t.Fatalf("blade without /dev/pio0 must be unavailable with a reason: %+v", st.Profiles[1])
+	if _, err := os.Stat(bladePIODev); err != nil && (st.Profiles[1].Colours || st.Profiles[1].Reason == "") {
+		t.Fatalf("blade without /dev/pio0 is available but has no colours, with a note: %+v", st.Profiles[1])
 	}
 	if err := c.setConfig(api.LEDConfig{Profile: "pi"}); err != nil {
 		t.Fatal(err)
@@ -618,27 +621,25 @@ func TestLEDProfilesAndConfigured(t *testing.T) {
 	}
 }
 
-func TestBladeCM4TypeCanBeChosenAndSaved(t *testing.T) {
+func TestBladeTypeIsOneChoiceForCM4AndCM5(t *testing.T) {
 	c := newLEDCtl(t.TempDir(), t.TempDir(), nil)
-	if err := c.setConfig(api.LEDConfig{Profile: api.LEDProfileBladeCM4}); err != nil {
-		t.Fatalf("the CM4 blade type must be selectable and saveable: %v", err)
+	if err := c.setConfig(api.LEDConfig{Profile: api.LEDProfileBlade}); err != nil {
+		t.Fatalf("the Compute Blade type must be selectable and saveable: %v", err)
 	}
 	st := c.list()
-	if st.Profile != api.LEDProfileBladeCM4 {
-		t.Fatalf("profile %q", st.Profile)
+	if st.Profile != api.LEDProfileBlade || len(st.Profiles) != 2 {
+		t.Fatalf("profile %q, choices %+v", st.Profile, st.Profiles)
 	}
-	var found bool
 	for _, p := range st.Profiles {
 		if p.ID == api.LEDProfileBladeCM4 {
-			found = true
-			// Always available: the dashboard must never block saving it.
-			if !p.Available {
-				t.Fatalf("CM4 blade profile info: %+v", p)
-			}
+			t.Fatal("the CM4-only type must no longer be offered")
+		}
+		if p.ID == api.LEDProfileBlade && !p.Available {
+			t.Fatalf("blade must always be selectable: %+v", p)
 		}
 	}
-	if !found {
-		t.Fatal("the CM4 blade type is not listed")
+	if _, err := os.Stat(bladePIODev); err != nil && st.Colours {
+		t.Fatal("a device without /dev/pio0 must not offer colours")
 	}
 }
 
@@ -721,13 +722,10 @@ func TestBladectlStatusColumn(t *testing.T) {
 	}
 }
 
-func TestBladeProfileMovesToCM4WithoutPIO(t *testing.T) {
-	if _, err := os.Stat(bladePIODev); err == nil {
-		t.Skip("this machine has /dev/pio0")
-	}
+func TestOldCM4BladeTypeBecomesBlade(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "leds.json"), []byte(`{"profile":"blade","enabled":true}`), 0o600)
-	if st := newLEDCtl(dir, t.TempDir(), nil).list(); st.Profile != api.LEDProfileBladeCM4 {
-		t.Fatalf("a blade profile on a device without /dev/pio0 should become the CM4 blade type, got %q", st.Profile)
+	os.WriteFile(filepath.Join(dir, "leds.json"), []byte(`{"profile":"blade-cm4","enabled":true}`), 0o600)
+	if st := newLEDCtl(dir, t.TempDir(), nil).list(); st.Profile != api.LEDProfileBlade {
+		t.Fatalf("a saved blade-cm4 should become the single blade type, got %q", st.Profile)
 	}
 }

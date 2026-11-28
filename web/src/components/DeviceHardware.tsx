@@ -58,7 +58,9 @@ export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged
           else await api.identifyDevice(d.id);
           onChanged();
         } catch (err) {
-          notify(errText(err));
+          // The reason lives in the Hardware tab's notice; a long technical message does not belong in a toast.
+          const m = errText(err);
+          notify(m.length > 90 ? "Identify isn't available on this device. The Hardware tab says why." : m);
         } finally {
           setBusy(false);
         }

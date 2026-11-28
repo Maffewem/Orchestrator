@@ -168,3 +168,26 @@ func TestBladeOnBasicSupplyWarnsUnderLoad(t *testing.T) {
 		t.Fatal("no warning when idle, or on PoE+")
 	}
 }
+
+// A device that cannot do a hardware action says so where it was asked; it must not also raise an error
+// entry in the activity feed and alerts.
+func TestFailedHardwareCommandRaisesNoAlert(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("cm4")
+	_, stop := answeringAgent(t, h, reg, []string{api.CapLED}, func(c api.Command) api.CommandResult {
+		return api.CommandResult{Error: "No /dev/pio0 on this device. A long technical explanation that belongs on the Hardware tab."}
+	})
+	defer stop()
+	time.Sleep(150 * time.Millisecond) // let the agent's first heartbeat register its capabilities
+	if code := h.do("POST", "/api/devices/"+reg.DeviceID+"/leds/identify", adminToken, map[string]any{"seconds": 5}, nil); code != http.StatusBadGateway {
+		t.Fatalf("the failure should reach the caller: %d", code)
+	}
+	time.Sleep(300 * time.Millisecond) // the result handler logs just after the caller is released
+	var events []map[string]any
+	h.do("GET", "/api/events?device="+reg.DeviceID+"&limit=100", adminToken, nil, &events)
+	for _, e := range events {
+		if lvl, _ := e["level"].(string); lvl == "error" {
+			t.Fatalf("an error entry was raised: %v", e)
+		}
+	}
+}

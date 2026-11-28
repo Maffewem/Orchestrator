@@ -134,5 +134,15 @@ func (a *Agent) sensors() []api.TempSensor {
 		}
 		add(name, in)
 	}
+	// A fan controller that reports its own temperature (a Compute Blade through bladectl).
+	if a.thermal != nil {
+		if ts, ok := a.thermal.fan.(interface {
+			Temp() (string, float64, bool)
+		}); ok {
+			if name, c, ok := ts.Temp(); ok {
+				out = append(out, api.TempSensor{Name: name, C: c})
+			}
+		}
+	}
 	return out
 }

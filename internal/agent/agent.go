@@ -96,6 +96,8 @@ type Agent struct {
 
 	stats statsState // per-container samples waiting for the next heartbeat
 
+	thermal *thermalCtl // fan and protection controller; nil until thermalLoop starts
+
 	leases leaseTable // DHCP addresses held for workers with a dedicated address
 
 	devhwOnce sync.Once
@@ -147,6 +149,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.streamLoop(ctx)
 	go a.statsLoop(ctx)
 	go a.dedicatedLoop(ctx)
+	a.initThermal()
+	go a.thermalLoop(ctx)
 	a.startHardware(ctx)
 
 	backoff := time.Second
@@ -274,11 +278,22 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 		containers = nil
 	}
 	req := api.HeartbeatRequest{Host: host, Metrics: a.metrics(), Containers: containers, Stats: a.takeStats(), Epoch: a.epoch(), StaleServers: a.staleServers()}
+	var thermalSent int
+	if a.thermal != nil {
+		req.Thermal = a.thermal.Status()
+		thermalSent = len(req.Thermal.Events)
+	}
 	var res api.HeartbeatResponse
 	if err := a.post(ctx, "/api/agent/heartbeat", a.state.AgentToken, req, &res); err != nil {
 		return err
 	}
 	a.confirmUpdate()
+	if a.thermal != nil {
+		a.thermal.Ack(thermalSent)
+		if res.Thermal != nil {
+			a.thermal.SetPolicy(*res.Thermal)
+		}
+	}
 	a.learn(res)
 	if res.IntervalSeconds > 0 {
 		a.interval = time.Duration(res.IntervalSeconds) * time.Second
@@ -441,6 +456,10 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		gcancel()
 	case api.ActionDevicePower:
 		output, err = a.powerAction(c)
+	case api.ActionBladeInstall:
+		bctx, bcancel := context.WithTimeout(ctx, 10*time.Minute)
+		output, err = a.bladeInstall(bctx, c)
+		bcancel()
 	case api.ActionImageFlash, api.ActionBootGet, api.ActionBootSet:
 		ictx, icancel := context.WithTimeout(ctx, 6*time.Hour) // large images over a slow link
 		output, err = a.imageAction(ictx, c)

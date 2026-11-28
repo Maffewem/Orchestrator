@@ -100,6 +100,13 @@ func (s *Server) view(d *store.Device) DeviceView {
 		raise("warning", fmt.Sprintf("Temperature is %.0f°C (warning at %.0f°C)", t, warn))
 	}
 
+	crit2, warn2 := s.thermalIssues(d.ID)
+	for _, m := range crit2 {
+		raise("critical", m)
+	}
+	for _, m := range warn2 {
+		raise("warning", m)
+	}
 	for _, w := range s.hardwareIssues(d.ID, d.Metrics) {
 		raise("warning", w)
 	}
@@ -264,6 +271,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	s.recordHistory(ctx, d.ID, s.metrics.add(d.ID, req.Metrics))
 	s.ingestStats(ctx, d, req.Containers, req.Stats)
 	s.noteStale(ctx, d.Name, d.ID, req.StaleServers)
+	s.ingestThermal(ctx, d.ID, req.Thermal)
 
 	// A server in standby has handed over: it gives out no work, only the new address.
 	if to := s.standby(); to != "" {
@@ -294,6 +302,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		IntervalSeconds: int(s.cfg.HeartbeatInterval / time.Second),
 		ServerKey:       s.serverKey(),
 		ServerURLs:      s.agentURLs(ctx),
+		Thermal:         s.policyForAgent(ctx, d.ID),
 	})
 }
 
@@ -409,6 +418,12 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: set boot order to %s %s on %s", c.Args["by"], c.Args["order"], state, d.Name))
 	case api.ActionDevicePower:
 		s.powerResult(r.Context(), d, c, res)
+	case api.ActionBladeInstall:
+		state, level := "succeeded", "info"
+		if !res.OK {
+			state, level = "failed ("+res.Error+")", "error"
+		}
+		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: installing the Compute Blade agent on %s %s", c.Args["by"], d.Name, state))
 	case api.ActionLEDList, api.ActionLEDIdentify, api.ActionLEDConfig, api.ActionSSHStatus, api.ActionSSHCheck, api.ActionSSHConfig, api.ActionSSHConfirm, api.ActionSSHKey:
 		// The Hardware tab shows the outcome (and the reason, when a device cannot do it) where it was
 		// asked; the API handlers audit the changes that happened. Not an alert on top of that.

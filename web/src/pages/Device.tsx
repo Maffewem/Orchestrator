@@ -14,6 +14,7 @@ import { ago, bytes, bytesOrDash, freeSpace, pct, uptime, usePoll } from "../lib
 import { confirmDialog } from "../components/dialogs";
 import { DeviceHardwareActions, HardwareTab, useIdentifying } from "../components/DeviceHardware";
 import Disks from "../components/Disks";
+import Thermal from "../components/Thermal";
 import DevicePower from "../components/DevicePower";
 import ContainerIssues, { isContainerIssueText } from "../components/ContainerIssues";
 import HardwareMetrics, { CompareCard, PressureStats, availableGraphs, pressureSeries, type GraphKey } from "../components/HardwareMetrics";
@@ -75,6 +76,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
             ...(isAdmin ? [{ to: `${base}/disks`, label: "Disks" }] : []),
             { to: `${base}/deployments`, label: "Deployments" },
             { to: `${base}/activity`, label: "Activity" },
+            ...(isAdmin ? [{ to: `${base}/thermal`, label: "Thermal" }] : []),
             ...(isAdmin ? [{ to: `${base}/hardware`, label: "Hardware" }] : []),
             ...(isAdmin ? [{ to: `${base}/settings`, label: "Settings" }] : []),
           ]}
@@ -100,6 +102,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
         {isAdmin && <Route path="disks" element={<Disks d={d} />} />}
         <Route path="deployments" element={<DeviceDeployments d={d} />} />
         <Route path="activity" element={<DeviceActivity d={d} />} />
+        {isAdmin && <Route path="thermal" element={<Thermal d={d} />} />}
         {isAdmin && <Route path="hardware" element={<HardwareTab d={d} />} />}
         {isAdmin && <Route path="settings" element={<DeviceSettings d={d} onSaved={dev.reload} />} />}
       </Routes>

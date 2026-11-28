@@ -227,6 +227,22 @@ export interface DiskReport {
 
 export type Health = "ok" | "warning" | "critical";
 
+export interface FanInfo { driver: string; name: string; controllable: boolean; percent: number; rpm?: number; note?: string }
+export interface ThermalPolicy {
+  rev?: number;
+  fan_mode: "auto" | "manual" | "curve";
+  fan_manual: number;
+  curve?: { c: number; pct: number }[];
+  min_pct: number;
+  protect: { enabled: boolean; temp_c: number; for_seconds: number; resume_below_c: number; fan_full: boolean; stop?: string[] };
+  critical?: string[];
+  blade_auto_update?: boolean;
+  is_blade?: boolean;
+}
+export interface ThermalStatus {
+  fan?: FanInfo; blade_version?: string; policy_rev: number; mode?: string; target: number; failsafe?: string; protecting: boolean; stopped?: string[];
+}
+export interface ThermalView { policy: ThermalPolicy; saved: boolean; supported: boolean; status?: ThermalStatus; warn_c: number; crit_c: number; min_pct: number; blade_latest?: string }
 /** A failing container, explained: why it failed, the numbers behind it and what to do about it. */
 export interface ContainerIssue {
   name: string;
@@ -1663,6 +1679,9 @@ export const api = {
   connectivity: () => request<ConnView>("GET", "/api/connectivity"),
   setAgentURLs: (urls: string[]) => request<{ agent_urls: string[] }>("PUT", "/api/settings/agent-urls", { urls }),
   setSSLMode: (mode: "http" | "dns") => request<{ ssl_mode: string }>("PUT", "/api/settings/ssl", { mode }),
+  installBladeAgent: (id: string, confirm: string) => request<Command>("POST", `/api/devices/${id}/blade/install`, { confirm }),
+  thermal: (id: string) => request<ThermalView>("GET", `/api/devices/${id}/thermal`),
+  setThermal: (id: string, p: ThermalPolicy) => request<ThermalView>("PUT", `/api/devices/${id}/thermal`, p),
   setTemperature: (b: { warn_c: number; crit_c: number }) => request<Settings["temperature"]>("PUT", "/api/settings/temperature", b),
   setSecurity: (b: { session_hours: number; min_password: number; force_https: boolean; require_https_agents: boolean }) => request<Settings["security"]>("PUT", "/api/settings/security", b),
   createDeviceSetup: (b: { proxy: boolean; tunnel_token?: string; tunnel_via?: "" | "proxy"; maintenance: boolean; maintenance_note?: string }) =>

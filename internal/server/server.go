@@ -81,6 +81,8 @@ type Server struct {
 	cloudflareAPI    string
 	metrics          *metricsHistory
 	hist             *deviceHistory
+	blade            bladeReleases   // newest Compute Blade release and automatic updates; see bladeinstall.go
+	thermal          thermalStatuses // each agent's last thermal report; see thermalpolicy.go
 	wstats           *workerStats
 	logins           limiter
 	gateOK           gateCache // recently verified worker-login credentials; see auth.go
@@ -332,6 +334,9 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/devices", s.handleListDevices)
 	admin("GET /api/devices/{id}", s.handleGetDevice)
 	admin("GET /api/devices/{id}/metrics", s.handleDeviceMetrics)
+	admin("POST /api/devices/{id}/blade/install", s.handleBladeInstall)
+	admin("GET /api/devices/{id}/thermal", s.handleGetThermal)
+	admin("PUT /api/devices/{id}/thermal", s.handleSetThermal)
 	admin("GET /api/devices/{id}/workers/{name}/metrics", s.handleWorkerMetrics)
 	admin("GET /api/devices/{id}/workers/{name}/metrics/prefs", s.handleGetWorkerMetricPrefs)
 	admin("PUT /api/devices/{id}/workers/{name}/metrics/prefs", s.handleSetWorkerMetricPrefs)

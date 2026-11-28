@@ -314,7 +314,10 @@ func buildDisks(nodes []lsblkNode, system map[string]bool, persistent map[string
 			continue
 		}
 		mounts := n.mounts()
-		if n.Size == 0 || (n.Type == "disk" && strings.HasPrefix(n.Name, "zram")) || strings.HasPrefix(n.Name, "ram") {
+		// A card reader with no card reports size 0. Keep it (as "empty") so a card that is not
+		// recognised yet is visibly a reader without media, not a missing device.
+		empty := n.Size == 0 && n.Type == "disk" && bool(n.RM) && (strings.HasPrefix(n.Name, "sd") || strings.HasPrefix(n.Name, "mmcblk"))
+		if (n.Size == 0 && !empty) || (n.Type == "disk" && strings.HasPrefix(n.Name, "zram")) || strings.HasPrefix(n.Name, "ram") {
 			continue
 		}
 		if len(mounts) == 1 && mounts[0] == "[SWAP]" && len(n.Children) == 0 {
@@ -322,7 +325,10 @@ func buildDisks(nodes []lsblkNode, system map[string]bool, persistent map[string
 		}
 		d := api.Disk{
 			Path: n.Path, Kind: n.Type, SizeBytes: int64(n.Size), Model: str(n.Model), Serial: str(n.Serial),
-			Transport: str(n.Tran), Removable: bool(n.RM), Rotational: bool(n.Rota),
+			Transport: str(n.Tran), Removable: bool(n.RM), Rotational: bool(n.Rota), Empty: empty,
+		}
+		if empty {
+			d.Protected = "No card or media detected in this reader. Re-seat the card, then press Refresh."
 		}
 		d.Medium = mmcMedium(n.Name)
 		d.Volume = volumeOf(n, system, persistent, usage)

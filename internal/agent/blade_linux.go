@@ -13,8 +13,8 @@ import (
 )
 
 // Compute Blade LEDs: two addressable LEDs in series on GPIO18 (a yellow one on top, a green one on the
-// edge), driven through the Pi 5's RP1 PIO block (see pio_linux.go). CM4 boards have no RP1, so they are
-// not supported here yet. Marked experimental in the dashboard until it has been seen working on a blade.
+// edge), driven through the Pi 5's RP1 PIO block (see pio_linux.go). CM4 boards have no RP1, so they use
+// the CM4 blade type (bladectl) instead. Marked experimental in the dashboard until it has been seen working on a blade.
 
 const (
 	bladePIODev = "/dev/pio0"
@@ -77,7 +77,7 @@ type bladeLEDs struct {
 
 func newBladeLEDs(devExists func() bool, open func() (pixelWriter, error)) ledDriver {
 	if !devExists() {
-		return unsupportedLEDs{note: "The Compute Blade lights need a Pi 5 or CM5, because they are wired through a chip (RP1) that a CM4 does not have (no " + bladePIODev + " on this device). CM4 blades are not supported yet; use the Raspberry Pi profile for this device."}
+		return unsupportedLEDs{note: "These lights need a Pi 5 or CM5 (no " + bladePIODev + " on this device). On a CM4 blade, choose Compute Blade (CM4)."}
 	}
 	return &bladeLEDs{open: open}
 }

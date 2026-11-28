@@ -642,42 +642,67 @@ func TestBladeCM4TypeCanBeChosenAndSaved(t *testing.T) {
 	}
 }
 
+// fakeBladectl behaves like bladectl 0.11.5, which has no `--clear`: `set identify --confirm` ends identify,
+// stealth is switched with `set stealth on|off`, and `get status` shows the result.
 type fakeBladectl struct {
-	calls []string
-	fail  map[string]bool
+	calls             []string
+	identify, stealth bool
 }
 
 func (f *fakeBladectl) run(_ string, args ...string) (string, error) {
 	line := strings.Join(args, " ")
 	f.calls = append(f.calls, line)
-	if f.fail[line] {
-		return "unknown flag", errors.New("exit status 1")
+	switch line {
+	case "get status":
+		on := func(b bool) string {
+			if b {
+				return "Active"
+			}
+			return "Off"
+		}
+		return "┌───┐\n│ BLADE │ STEALTH MODE │ IDENTIFY │\n├───┤\n│ cm4   │ " + on(f.stealth) + "          │ " + on(f.identify) + "   │\n└───┘\n", nil
+	case "set identify":
+		f.identify = true
+	case "set identify --confirm":
+		f.identify = false
+	case "set stealth on":
+		f.stealth = true
+	case "set stealth off":
+		f.stealth = false
+	default:
+		return "Error: unknown flag", errors.New("exit status 1")
 	}
 	return "", nil
 }
 
 func TestBladectlLEDsIdentifyAndLightsOff(t *testing.T) {
-	f := &fakeBladectl{fail: map[string]bool{"set stealth --enable": true, "set stealth --disable": true}}
+	f := &fakeBladectl{}
 	d := &bladectlLEDs{lookup: func() string { return "/usr/bin/bladectl" }, run: f.run}
 	leds, note, _ := d.List()
 	if note != "" || len(leds) != 1 || leds[0].Name != bladeCM4LEDName {
 		t.Fatalf("list: %v %q", leds, note)
 	}
-	if err := d.Set(bladeCM4LEDName, "identify"); err != nil {
-		t.Fatal(err)
+	if err := d.Set(bladeCM4LEDName, "identify"); err != nil || !f.identify {
+		t.Fatalf("identify: %v %v", err, f.identify)
 	}
-	// Lights off falls back to the other flag spelling when the first is refused.
-	if err := d.Set(bladeCM4LEDName, "stealth"); err != nil {
-		t.Fatalf("lights off: %v", err)
+	// Stopping uses --confirm and checks the status shows Identify off; --wait is never used.
+	if err := d.Set(bladeCM4LEDName, "restore"); err != nil || f.identify {
+		t.Fatalf("identify must really stop: %v still active=%v calls=%v", err, f.identify, f.calls)
 	}
-	if !d.stealth || f.calls[len(f.calls)-1] != "set stealth on" {
-		t.Fatalf("calls %v", f.calls)
+	if err := d.Set(bladeCM4LEDName, "stealth"); err != nil || !f.stealth || !d.stealth {
+		t.Fatalf("lights off: %v %v", err, f.stealth)
 	}
-	// Identify while lights are off switches them back on for the duration, then restore puts it back.
-	f.calls = nil
+	// Identify while lights are off switches them back on for the duration.
 	d.Set(bladeCM4LEDName, "identify")
-	if f.calls[len(f.calls)-1] != "set identify" || d.stealth {
-		t.Fatalf("identify during lights off: %v", f.calls)
+	if f.stealth || !f.identify {
+		t.Fatalf("identify during lights off: stealth=%v identify=%v", f.stealth, f.identify)
+	}
+	f.calls = nil
+	d.Set(bladeCM4LEDName, "restore")
+	for _, c := range f.calls {
+		if strings.Contains(c, "--wait") || c == "set identify --clear" {
+			t.Fatalf("unexpected bladectl call %q in %v", c, f.calls)
+		}
 	}
 	if err := d.Set(bladeCM4LEDName, "slow"); err == nil {
 		t.Fatal("warning blinks are not available on a CM4 blade")
@@ -686,6 +711,13 @@ func TestBladectlLEDsIdentifyAndLightsOff(t *testing.T) {
 	none := &bladectlLEDs{lookup: func() string { return "" }, run: f.run}
 	if _, note, _ := none.List(); !strings.Contains(note, "Thermal tab") {
 		t.Fatalf("note: %q", note)
+	}
+}
+
+func TestBladectlStatusColumn(t *testing.T) {
+	out := "┌──┐\n│ BLADE │ TEMPERATURE │ STEALTH MODE │ IDENTIFY │\n├──┤\n│ cm4   │ 32°C        │ Off          │ Active   │\n└──┘\n"
+	if statusColumn(out, "IDENTIFY") != "Active" || statusColumn(out, "STEALTH MODE") != "Off" || statusColumn(out, "NOPE") != "" {
+		t.Fatalf("columns: %q %q", statusColumn(out, "IDENTIFY"), statusColumn(out, "STEALTH MODE"))
 	}
 }
 

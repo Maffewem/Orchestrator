@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,5 +82,126 @@ func TestNetworkNoticeStaysUntilAcknowledged(t *testing.T) {
 	s.setNetNote(t.Context(), d.ID, "Gained IP address 10.0.0.10")
 	if v := s.view(d); v.NetworkNotice == nil {
 		t.Fatal("a new change should raise a new notice")
+	}
+}
+
+func TestRestartLoopMarksContainerUnstable(t *testing.T) {
+	s := &Server{cfg: Config{HeartbeatInterval: time.Second}, wstats: &workerStats{workers: map[string]*workerAcc{}}}
+	now := time.Now().Unix()
+	s.wstats.workers["d1|paperless"] = &workerAcc{restarts: []int64{now - 90, now - 60, now - 30}}
+	s.wstats.workers["d1|old"] = &workerAcc{restarts: []int64{now - 4000, now - 3900, now - 3800}}
+	d := &store.Device{ID: "d1", LastSeen: time.Now(), Containers: []api.Container{
+		{Name: "paperless", State: "running"}, {Name: "old", State: "running"}, {Name: "calm", State: "running"},
+	}}
+	d.Host.CPUs = 4
+	d.Host.Docker = &api.DockerInfo{}
+	v := s.view(d)
+	if v.Health != "warning" || len(v.Issues) != 1 {
+		t.Fatalf("health %q issues %v", v.Health, v.Issues)
+	}
+	for _, c := range v.Containers {
+		if c.Unstable != (c.Name == "paperless") {
+			t.Errorf("%s unstable=%v", c.Name, c.Unstable)
+		}
+	}
+	if d.Containers[0].Unstable {
+		t.Error("stored device was modified")
+	}
+}
+
+func TestOOMKilledLoopNamesMemoryLimit(t *testing.T) {
+	s := &Server{cfg: Config{HeartbeatInterval: time.Second}, wstats: &workerStats{workers: map[string]*workerAcc{}}}
+	now := time.Now().Unix()
+	s.wstats.workers["d1|paperless"] = &workerAcc{restarts: []int64{now - 90, now - 60, now - 30}, latest: api.ContainerStats{OOMKilled: true}}
+	d := &store.Device{ID: "d1", LastSeen: time.Now(), Containers: []api.Container{{Name: "paperless", State: "running"}}}
+	d.Host.CPUs = 4
+	d.Host.Docker = &api.DockerInfo{}
+	v := s.view(d)
+	if len(v.Issues) != 1 || !strings.Contains(v.Issues[0], "out of memory") || !strings.Contains(v.Issues[0], "memory limit") {
+		t.Fatalf("issues %v", v.Issues)
+	}
+}
+
+func killedDevice(status string) *store.Device {
+	d := &store.Device{ID: "d1", LastSeen: time.Now(), Containers: []api.Container{{ID: "c1", Name: "paperless", Image: "ghcr.io/paperless-ngx/paperless-ngx", State: "exited", Status: status}}}
+	d.Host.CPUs = 4
+	d.Host.Docker = &api.DockerInfo{}
+	d.Metrics = api.Metrics{MemoryTotal: 4 << 30, MemoryUsed: 3000 << 20}
+	return d
+}
+
+func TestExit137ExplainedAndAcknowledged(t *testing.T) {
+	s := &Server{cfg: Config{HeartbeatInterval: time.Second}, wstats: &workerStats{workers: map[string]*workerAcc{}}}
+	s.wstats.workers["d1|paperless"] = &workerAcc{latest: api.ContainerStats{MemLimit: 1 << 30, MemUsed: 900 << 20}}
+	d := killedDevice("Exited (137) 2 minutes ago")
+	v := s.view(d)
+	if v.Health != "warning" || len(v.ContainerIssues) != 1 {
+		t.Fatalf("health %q issues %+v", v.Health, v.ContainerIssues)
+	}
+	ci := v.ContainerIssues[0]
+	if ci.SuggestMB != 2048 || ci.SuggestWhy == "" || ci.MemLimit != 1<<30 || !strings.Contains(ci.Cause, "out-of-memory") || !strings.Contains(ci.Cause, "swap") {
+		t.Fatalf("issue %+v", ci)
+	}
+	s.dismiss(context.Background(), "d1", "c1", "paperless", "ack", "Matthew")
+	v = s.view(d)
+	if v.Health != "ok" || len(v.ContainerIssues) != 1 || !v.ContainerIssues[0].Acked {
+		t.Fatalf("after ack: health %q %+v", v.Health, v.ContainerIssues)
+	}
+	// Running again clears the acknowledgement, so the next kill alerts afresh.
+	d.Containers[0].State = "running"
+	s.view(d)
+	d.Containers[0].State = "exited"
+	if v = s.view(d); v.Health != "warning" {
+		t.Fatalf("a new kill should alert again, got %q", v.Health)
+	}
+}
+
+func TestExit137FromRequestedStopIsNotAnAlert(t *testing.T) {
+	s := &Server{cfg: Config{HeartbeatInterval: time.Second}}
+	d := killedDevice("Exited (137) 5 seconds ago")
+	s.markStopped(context.Background(), "d1", d.Containers[0])
+	if v := s.view(d); v.Health != "ok" || len(v.ContainerIssues) != 0 {
+		t.Fatalf("health %q issues %+v", v.Health, v.ContainerIssues)
+	}
+}
+
+func TestExit137ClassifiedFromDockersOwnRecord(t *testing.T) {
+	s := &Server{cfg: Config{HeartbeatInterval: time.Second}, wstats: &workerStats{workers: map[string]*workerAcc{}}}
+	status := "Exited (137) 2 minutes ago"
+
+	// A stop logged just before it died (docker stop on the device that timed out): not an alert.
+	d := killedDevice(status)
+	d.Containers[0].ExitInspected, d.Containers[0].StopRequested = true, true
+	if v := s.view(d); v.Health != "ok" || len(v.ContainerIssues) != 0 {
+		t.Fatalf("manual stop: health %q issues %+v", v.Health, v.ContainerIssues)
+	}
+
+	// Docker's OOMKilled flag is the proof of an out-of-memory kill, even with no sampled stats.
+	d = killedDevice(status)
+	d.Containers[0].ExitInspected, d.Containers[0].OOMKilled = true, true
+	v := s.view(d)
+	if v.Health != "warning" || len(v.ContainerIssues) != 1 || v.ContainerIssues[0].Kind != "oom" {
+		t.Fatalf("oom: health %q issues %+v", v.Health, v.ContainerIssues)
+	}
+
+	// Neither flag nor a logged stop: listed with an explanation, but not a device warning, and no
+	// memory advice.
+	d = killedDevice(status)
+	d.Containers[0].ExitInspected = true
+	v = s.view(d)
+	if v.Health != "ok" || len(v.ContainerIssues) != 1 || v.ContainerIssues[0].SuggestMB != 0 || v.ContainerIssues[0].SuggestWhy != "" || strings.Contains(v.ContainerIssues[0].Cause, "RAM") {
+		t.Fatalf("unexplained 137: health %q issues %+v", v.Health, v.ContainerIssues)
+	}
+}
+
+func TestMemoryLimitSuggestionSaysWhatSettingItIs(t *testing.T) {
+	why := suggestWhy(2048, 1<<30, 900<<20, 4<<30, 0)
+	for _, want := range []string{"memory limit in the project settings", "not the device's RAM or swap", "1.0 GiB now", "no swap"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("missing %q in %q", want, why)
+		}
+	}
+	if suggestMemoryMB(0, 0, 4<<30) != 0 || !strings.Contains(suggestWhy(0, 0, 0, 4<<30, 0), "no memory limit") {
+		t.Error("no limit set: nothing to raise")
 	}
 }

@@ -49,9 +49,12 @@ type state struct {
 	Found   string   `json:"found,omitempty"`
 	// Epoch is the highest server epoch seen (see fence.go); a server below it is ignored.
 	Epoch int `json:"epoch,omitempty"`
+	// SignedSeen is set once the server has sent a signed message; unsigned work is refused from then on.
+	SignedSeen bool `json:"signed_seen,omitempty"`
 }
 
 type Agent struct {
+	digests sync.Map // deployment ID -> image digest of a pulled image, returned as the deploy output
 	cfg     Config
 	srvMu   sync.Mutex
 	servers []string // every known control-plane URL; cfg.Server is the one in use
@@ -79,6 +82,8 @@ type Agent struct {
 	interval time.Duration
 	work     chan api.Command
 	restart  bool // set by an update: exit after reporting
+	// afterReport runs once the result of the current command has been reported (used by device.power).
+	afterReport func()
 
 	cancelMu  sync.Mutex
 	cancelled map[string]bool // command ids the user gave up on
@@ -87,11 +92,16 @@ type Agent struct {
 
 	lastCPUTotal, lastCPUIdle uint64
 
+	hw hwState // previous disk, network and CPU counters for the device graphs
+
 	stats statsState // per-container samples waiting for the next heartbeat
 
 	thermal *thermalCtl // fan and protection controller; nil until thermalLoop starts
 
 	leases leaseTable // DHCP addresses held for workers with a dedicated address
+
+	devhwOnce sync.Once
+	devhw     *hardware // LED and SSH controllers (see hardware_linux.go)
 }
 
 var errUnauthorized = errors.New("control plane rejected the agent token")
@@ -141,6 +151,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.dedicatedLoop(ctx)
 	a.initThermal()
 	go a.thermalLoop(ctx)
+	a.startHardware(ctx)
 
 	backoff := time.Second
 	for {
@@ -289,6 +300,11 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	}
 	a.cancelCommands(res.Cancel)
 	for _, c := range res.Commands {
+		if err := a.acceptCommand(c); err != nil {
+			a.log.Warn("command refused", "id", c.ID, "err", err)
+			a.report(ctx, c.ID, api.CommandResult{Error: err.Error()})
+			continue
+		}
 		select {
 		case a.work <- c:
 		default:
@@ -314,6 +330,10 @@ func (a *Agent) worker(ctx context.Context) {
 			res := a.execute(rctx, c)
 			a.end()
 			a.report(ctx, c.ID, res)
+			if f := a.afterReport; f != nil {
+				a.afterReport = nil
+				f()
+			}
 			if a.restart {
 				// The new binary is in place; systemd (Restart=always) starts it.
 				a.log.Info("restarting to finish the update")
@@ -339,6 +359,14 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		// brought up for it on another device.
 		a.releaseHostAccess(cctx, c.Target)
 		err = a.docker.Stop(cctx, c.Target)
+	case api.ActionUpdate:
+		retries, _ := strconv.Atoi(c.Args["retries"])
+		mem, _ := strconv.Atoi(c.Args["memory_mb"])
+		err = a.docker.Update(cctx, c.Target, c.Args["restart"], retries, mem)
+		if err == nil && c.Args["stop"] == "1" {
+			a.releaseHostAccess(cctx, c.Target)
+			err = a.docker.Stop(cctx, c.Target)
+		}
 	case api.ActionRestart:
 		err = a.docker.Restart(cctx, c.Target)
 	case api.ActionLogs:
@@ -356,6 +384,9 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		dctx, dcancel := context.WithTimeout(ctx, 25*time.Minute)
 		err = a.deploy(dctx, c.Target, *c.Deploy)
 		dcancel()
+		if v, ok := a.digests.LoadAndDelete(c.Target); ok && err == nil {
+			output, _ = v.(string)
+		}
 	case api.ActionAgentUpdate:
 		uctx, ucancel := context.WithTimeout(ctx, 10*time.Minute)
 		output, a.restart, err = a.selfUpdate(uctx)
@@ -401,7 +432,11 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		output, err = a.installServer(ictx, c.Args)
 		icancel()
 	case api.ActionFileStore:
-		err = a.storeServerBackup(cctx, c.Args["name"], c.Args["dir"], c.Args["keep"])
+		output, err = a.storeServerBackup(cctx, c.Args["name"], c.Args["dir"], c.Args["keep"])
+	case api.ActionFileFetch:
+		fctx, fcancel := context.WithTimeout(ctx, 30*time.Minute)
+		output, err = a.fetchServerBackup(fctx, c.Args["name"], c.Args["dir"], c.Args["mode"])
+		fcancel()
 	case api.ActionStackStart, api.ActionStackStop, api.ActionStackDown:
 		sctx, scancel := context.WithTimeout(ctx, 10*time.Minute)
 		output, err = a.stackAction(sctx, c.Action, c.Target, c.Args["volumes"])
@@ -415,6 +450,16 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		dctx, dcancel := context.WithTimeout(ctx, 30*time.Minute)
 		output, err = a.diskAction(dctx, c)
 		dcancel()
+	case api.ActionDockerReport, api.ActionDockerPrune:
+		gctx, gcancel := context.WithTimeout(ctx, 30*time.Minute)
+		output, err = a.dockerGC(gctx, c)
+		gcancel()
+	case api.ActionDevicePower:
+		output, err = a.powerAction(c)
+	case api.ActionImageFlash, api.ActionBootGet, api.ActionBootSet:
+		ictx, icancel := context.WithTimeout(ctx, 6*time.Hour) // large images over a slow link
+		output, err = a.imageAction(ictx, c)
+		icancel()
 	case api.ActionBackup, api.ActionRestore:
 		// Large volumes over a slow link can take a while.
 		bctx, bcancel := context.WithTimeout(ctx, 6*time.Hour)
@@ -425,7 +470,13 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		}
 		bcancel()
 	default:
-		err = fmt.Errorf("unsupported action %q", c.Action)
+		hctx, hcancel := context.WithTimeout(ctx, 2*time.Minute)
+		var handled bool
+		handled, output, err = a.hardwareCommand(hctx, c)
+		hcancel()
+		if !handled {
+			err = fmt.Errorf("unsupported action %q", c.Action)
+		}
 	}
 	if err != nil {
 		return api.CommandResult{Output: output, Error: redact(err.Error())}

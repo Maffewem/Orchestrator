@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,6 +82,9 @@ func milliPtr(v int64) *time.Time {
 }
 
 // formatLines renders log lines as "<RFC3339 millis> <text>\n", one per line.
+// maxStepLog is the size after which a step stops taking log lines (about 1 MiB).
+const maxStepLog = 1 << 20
+
 func formatLines(lines []api.LogLine) string {
 	var b strings.Builder
 	for _, l := range lines {
@@ -278,7 +282,9 @@ func (s *Store) UpdateStep(ctx context.Context, deviceID, deploymentID string, i
 		}
 	}
 
-	set := `log = log || ?`
+	// A step's log stops growing at maxStepLog: a build that prints forever (or a hostile agent)
+	// must not be able to fill the database.
+	set := `log = CASE WHEN length(log) < ` + strconv.Itoa(maxStepLog) + ` THEN log || ? ELSE log END`
 	args := []any{formatLines(u.Lines)}
 	switch u.Status {
 	case "":
@@ -378,4 +384,16 @@ func (s *Store) QueuedPushDeployments(ctx context.Context, projectID string) ([]
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// SetDeploymentDigest records the image digest a successful deployment pulled, so a later
+// rollback can ask the registry for exactly that version.
+func (s *Store) SetDeploymentDigest(ctx context.Context, id, digest string) error {
+	d, err := s.GetDeployment(ctx, id)
+	if err != nil {
+		return err
+	}
+	d.Spec.ImageDigest = digest
+	_, err = s.db.ExecContext(ctx, `UPDATE deployments SET spec = ? WHERE id = ?`, mustJSON(s.box.sealSpec(d.Spec)), id)
+	return err
 }

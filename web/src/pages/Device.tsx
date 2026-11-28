@@ -1,19 +1,32 @@
 import { useEffect, useState } from "react";
 import { Route, Routes, useNavigate, useParams } from "react-router";
 import { Trash2 } from "lucide-react";
-import { api, type Device, type Migration, type Project, type TunnelRoute, type TunnelView } from "../api";
+import { api, type Device, type DeviceRange, type Migration, type Project, type TunnelRoute, type TunnelView } from "../api";
 import { useCrumbs } from "../components/Layout";
 import ContainerTable from "../components/ContainerTable";
 import { ImportContainers } from "../components/Adopt";
 import { useCan } from "../components/auth";
-import { Badge, Button, Card, CardHeader, ErrorNote, Field, HealthBadge, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
+import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
 import { EventList } from "./Activity";
 import { DeploymentRow } from "./Projects";
 import { DeviceSummary } from "./Devices";
 import { ago, bytes, bytesOrDash, freeSpace, pct, uptime, usePoll } from "../lib";
 import { confirmDialog } from "../components/dialogs";
+import { DeviceHardwareActions, HardwareTab, useIdentifying } from "../components/DeviceHardware";
 import Disks from "../components/Disks";
 import Thermal from "../components/Thermal";
+import DevicePower from "../components/DevicePower";
+import ContainerIssues, { isContainerIssueText } from "../components/ContainerIssues";
+import HardwareMetrics, { CompareCard, PressureStats, availableGraphs, pressureSeries, type GraphKey } from "../components/HardwareMetrics";
+
+const ranges: { key: DeviceRange; long: string }[] = [
+  { key: "1h", long: "the last hour" },
+  { key: "6h", long: "the last 6 hours (1-minute averages)" },
+  { key: "24h", long: "the last 24 hours (1-minute averages)" },
+  { key: "7d", long: "the last 7 days (5-minute averages)" },
+  { key: "30d", long: "the last 30 days (hourly averages)" },
+  { key: "90d", long: "the last 90 days (hourly averages)" },
+];
 
 export default function DevicePage() {
   const { id = "" } = useParams();
@@ -27,15 +40,21 @@ export default function DevicePage() {
   if (dev.error && !d) return <ErrorNote>{dev.error}</ErrorNote>;
   if (!d) return <Loading />;
   const base = `/devices/${d.id}`;
+  return <DeviceBody d={d} base={base} isAdmin={isAdmin} rows={rows} dev={dev} fleet={fleet} />;
+}
+
+function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: string; isAdmin: boolean; rows: any; dev: { reload: () => void }; fleet: { reload: () => void } }) {
+  const flashing = useIdentifying(d);
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+      <div className={`mb-6 flex flex-wrap items-start justify-between gap-4 rounded-xl ${flashing ? "animate-pulse bg-amber-50 p-3 ring-2 ring-amber-400" : ""}`}>
         <div className="min-w-0">
           <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
             <StatusDot status={d.status} />
             {d.name}
             <HealthBadge health={d.health} status={d.status} />
             {d.maintenance && <Badge tone="warn">Maintenance</Badge>}
+            {d.power && <Badge tone="warn">{d.power.mode === "restart" ? (d.status === "offline" ? "Restarting" : "Restart pending") : "Shutting down"}</Badge>}
           </h1>
           {d.maintenance && (
             <p className="mt-1 text-sm text-neutral-500">
@@ -47,6 +66,7 @@ export default function DevicePage() {
             <DeviceSummary d={d} />
           </p>
         </div>
+        <DeviceHardwareActions d={d} onChanged={dev.reload} />
       </div>
       <div className="mb-6">
         <Tabs
@@ -57,6 +77,7 @@ export default function DevicePage() {
             { to: `${base}/deployments`, label: "Deployments" },
             { to: `${base}/activity`, label: "Activity" },
             ...(isAdmin ? [{ to: `${base}/thermal`, label: "Thermal" }] : []),
+            ...(isAdmin ? [{ to: `${base}/hardware`, label: "Hardware" }] : []),
             ...(isAdmin ? [{ to: `${base}/settings`, label: "Settings" }] : []),
           ]}
         />
@@ -82,6 +103,7 @@ export default function DevicePage() {
         <Route path="deployments" element={<DeviceDeployments d={d} />} />
         <Route path="activity" element={<DeviceActivity d={d} />} />
         {isAdmin && <Route path="thermal" element={<Thermal d={d} />} />}
+        {isAdmin && <Route path="hardware" element={<HardwareTab d={d} />} />}
         {isAdmin && <Route path="settings" element={<DeviceSettings d={d} onSaved={dev.reload} />} />}
       </Routes>
     </>
@@ -112,8 +134,7 @@ function ProxyCard({ d }: { d: Device }) {
     agent_too_old: "This agent is too old to run the proxy. Re-run the install command on the device to update it.",
   };
   return (
-    <Card>
-      <CardHeader title="Domain proxy" />
+    <FoldCard title="Domain proxy">
       <div className="space-y-3 p-5 text-sm">
         <p className="flex items-center gap-2">
           <Badge>{d.proxy === "agent_too_old" ? "agent too old" : d.proxy}</Badge>
@@ -140,7 +161,7 @@ function ProxyCard({ d }: { d: Device }) {
           </Button>
         )}
       </div>
-    </Card>
+    </FoldCard>
   );
 }
 
@@ -175,8 +196,7 @@ function TunnelCard({ d }: { d: Device }) {
     }
   };
   return (
-    <Card>
-      <CardHeader title="Cloudflare Tunnel" subtitle="Publish workers on this device through Cloudflare without opening ports." />
+    <FoldCard title="Cloudflare Tunnel" subtitle="Publish workers on this device through Cloudflare without opening ports.">
       <div className="space-y-3 p-5 text-sm">
         {!t ? (
           <p className="text-neutral-500">Loading…</p>
@@ -308,7 +328,7 @@ function TunnelCard({ d }: { d: Device }) {
           <p key={w} className="text-xs text-amber-700">{w}</p>
         ))}
       </div>
-    </Card>
+    </FoldCard>
   );
 }
 
@@ -329,21 +349,69 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
       setAcking(false);
     }
   };
-  const samples = usePoll(() => api.deviceMetrics(d.id), 5000, [d.id]);
+  const [range, setRange] = useState<DeviceRange>(() => {
+    try {
+      const r = localStorage.getItem("orch.deviceRange");
+      return ranges.some((x) => x.key === r) ? (r as DeviceRange) : "1h";
+    } catch {
+      return "1h";
+    }
+  });
+  const pickRange = (r: DeviceRange) => {
+    setRange(r);
+    try {
+      localStorage.setItem("orch.deviceRange", r);
+    } catch {
+      /* remembering the choice is optional */
+    }
+  };
+  const rangeText = ranges.find((x) => x.key === range)!.long;
+  const samples = usePoll(() => api.deviceMetrics(d.id, range), range === "1h" ? 5000 : 60000, [d.id, range]);
   const thresholds = usePoll(async () => (await api.settings()).temperature, 60000);
   const s = samples.data ?? [];
   const m = d.metrics;
+  const hwTabs = availableGraphs(s, m);
+  const graphs: { key: "perf" | "temp" | GraphKey; label: string }[] = [
+    { key: "perf", label: "Performance" },
+    ...(s.some((x) => x.temp > 0) || hwTabs.some((g) => g.key === "power") ? [{ key: "temp" as const, label: hwTabs.some((g) => g.key === "power") ? "Temperature & power" : "Temperature" }] : []),
+    ...hwTabs.filter((g) => g.key !== "power"),
+    { key: "compare" as const, label: "Compare" },
+  ];
+  const [picked, setPicked] = useState<string>(() => {
+    try {
+      return localStorage.getItem("orch.deviceGraph") ?? "perf";
+    } catch {
+      return "perf";
+    }
+  });
+  const graph = (graphs.find((g) => g.key === picked)?.key ?? "perf") as (typeof graphs)[number]["key"];
+  const pickGraph = (k: string) => {
+    setPicked(k);
+    try {
+      localStorage.setItem("orch.deviceGraph", k);
+    } catch {
+      /* remembering the choice is optional */
+    }
+  };
+  // Disk, network and power graphs only exist once the agent reports them. Say why they are missing.
+  const hasHW = s.some((x) => x.disks?.length || x.nets?.length || x.has_power || (x.clock ?? 0) > 0);
+  const agentHasHW = d.host.capabilities?.includes("hw-metrics") ?? false;
+  const hwHint = d.status !== "online" || !samples.data || hasHW ? null : agentHasHW
+    ? "This device's kernel exposes no disk, network or power counters, so those graphs are not shown."
+    : "Disk I/O, network, power and clock graphs need a newer agent. Update the agent from the Updates page to see them.";
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
-        {d.issues.length > 0 && (
+        {hwHint && <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm text-neutral-600">{hwHint}</p>}
+        {(d.issues.length > 0 || (d.container_issues?.length ?? 0) > 0) && (
           <Card className="border-amber-200 bg-amber-50/50">
             <CardHeader title="Needs attention" />
-            <ul className="space-y-1 px-5 py-3 text-sm">
-              {d.issues.map((i) => (
+            <ul className="space-y-1 px-5 py-3 text-sm empty:hidden">
+              {d.issues.filter((i) => !(d.container_issues?.length && isContainerIssueText(i))).map((i) => (
                 <li key={i}>• {i}</li>
               ))}
             </ul>
+            <ContainerIssues d={d} onChanged={onChanged} />
             {d.network_notice && (
               <div className="flex flex-wrap items-center gap-3 border-t border-amber-200 px-5 py-3 text-sm">
                 <p className="min-w-0 flex-1 text-neutral-600">
@@ -355,8 +423,39 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
             {ackError && <div className="px-5 pb-3"><ErrorNote>{ackError}</ErrorNote></div>}
           </Card>
         )}
+        <div role="radiogroup" aria-label="Time range" className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 text-sm">
+          <span className="shrink-0 text-neutral-500">Range</span>
+          {ranges.map((r) => (
+            <button
+              key={r.key}
+              type="button"
+              role="radio"
+              aria-checked={range === r.key}
+              onClick={() => pickRange(r.key)}
+              className={`min-h-8 shrink-0 rounded-md border px-2.5 ${range === r.key ? "border-neutral-900 bg-neutral-100 font-medium" : "border-neutral-200 bg-white text-neutral-600"}`}
+            >
+              {r.key}
+            </button>
+          ))}
+        </div>
+        <div role="tablist" aria-label="Graphs" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {graphs.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              role="tab"
+              aria-selected={graph === g.key}
+              onClick={() => pickGraph(g.key)}
+              className={`min-h-9 shrink-0 rounded-full border px-3.5 text-sm ${graph === g.key ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-200 bg-white text-neutral-700"}`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        {graph === "perf" && (
+          <>
         <Card>
-          <CardHeader title="Performance" subtitle="Live samples from the agent (last hour)." />
+          <CardHeader title="Performance" subtitle={range === "1h" ? "Live samples from the agent (last hour)." : `Averages over ${rangeText}.`} />
           <div className="space-y-6 p-5">
             <div className="grid grid-cols-3 gap-6">
               <Meter label={`CPU · ${d.host.cpus ? `${d.host.cpus} ${d.host.cpus === 1 ? "core" : "cores"}` : "—"}`} value={m.cpu_percent} />
@@ -368,13 +467,17 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
                 { label: "CPU", color: "#0051c3", values: s.map((x) => x.cpu) },
                 { label: "Memory", color: "#f6821f", values: s.map((x) => x.mem) },
                 { label: "Disk", color: "#16794c", values: s.map((x) => x.disk) },
+                ...pressureSeries(s, m, d.host.cpus),
               ]}
             />
+            <PressureStats m={m} />
           </div>
         </Card>
-        {s.some((x) => x.temp > 0) && (
+          </>
+        )}
+        {graph === "temp" && s.some((x) => x.temp > 0) && (
           <Card>
-            <CardHeader title="Temperature" subtitle={thresholds.data ? `Hottest sensor, last hour. Alerts at ${thresholds.data.warn_c}°C (warning) and ${thresholds.data.crit_c}°C (critical).` : "Hottest sensor, last hour."} />
+            <CardHeader title="Temperature" subtitle={thresholds.data ? `Hottest sensor in each point, ${rangeText}. Alerts at ${thresholds.data.warn_c}°C (warning) and ${thresholds.data.crit_c}°C (critical).` : `Hottest sensor in each point, ${rangeText}.`} />
             <div className="p-5">
               <LineChart
                 max={Math.max(100, Math.ceil(((thresholds.data?.crit_c ?? 85) + 5) / 10) * 10)}
@@ -395,14 +498,15 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
             </div>
           </Card>
         )}
-        <Card>
-          <CardHeader title="Recent activity" />
+        {graph === "compare" && <CompareCard s={s} m={m} />}
+        {graph === "temp" && <HardwareMetrics s={s} m={m} only="power" />}
+        {(graph === "disk" || graph === "net") && <HardwareMetrics s={s} m={m} only={graph} />}
+        <FoldCard title="Recent activity">
           <DeviceActivity d={d} limit={8} bare />
-        </Card>
+        </FoldCard>
       </div>
       <div className="space-y-4">
-        <Card>
-          <CardHeader title="Properties" />
+        <FoldCard title="Properties">
           <dl className="divide-y divide-neutral-100 px-5 py-1">
             <Prop k="Hostname" v={d.host.hostname} />
             <Prop k="Model" v={d.host.model} />
@@ -416,12 +520,12 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
             <Prop k="Uptime" v={uptime(m.uptime_seconds)} />
             <Prop k="Load average" v={`${m.load1.toFixed(2)} ${m.load5.toFixed(2)} ${m.load15.toFixed(2)}`} />
             <Prop k="Temperature" v={m.temp_c ? `${m.temp_c.toFixed(0)}°C` : "Not reported (no sensor, or the agent needs updating)"} />
+            {d.host.power && <Prop k="Power source" v={d.host.power.source === "poe-plus" ? `PoE+ / PoE++ (up to ${d.host.power.max_watts} W)` : `5 V only: PoE or USB-C (up to ${d.host.power.max_watts} W)`} />}
             <Prop k="Last seen" v={ago(d.last_seen)} />
             <Prop k="Agent" v={d.host.agent_version} />
           </dl>
-        </Card>
-        <Card>
-          <CardHeader title="Docker" />
+        </FoldCard>
+        <FoldCard title="Docker">
           <dl className="divide-y divide-neutral-100 px-5 py-1">
             {d.host.docker?.error ? (
               <p className="py-3 text-sm text-bad">{d.host.docker.error}</p>
@@ -433,7 +537,7 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
               </>
             )}
           </dl>
-        </Card>
+        </FoldCard>
         <ProxyCard d={d} />
         <TunnelCard d={d} />
         {d.labels.length > 0 && (
@@ -514,6 +618,7 @@ function DeviceSettings({ d, onSaved }: { d: Device; onSaved: () => void }) {
         </form>
       </Card>
       <MaintenanceCard d={d} onSaved={onSaved} />
+      <DevicePower d={d} onChanged={onSaved} />
       <Card className="border-red-200">
         <CardHeader title="Remove device" subtitle="The agent will be disconnected. Its containers keep running. It can rejoin with the join token." />
         <div className="p-5">
@@ -752,7 +857,7 @@ function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => vo
           <p>No workers are running on this device. New workers will be placed on other devices.</p>
         )}
         {!moving && (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Reason (optional)">
               <input className={inputClass} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Replacing the SD card" />
             </Field>

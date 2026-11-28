@@ -38,6 +38,9 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "this server is being moved or has handed over; GitHub should deliver to the main server")
 		return
 	}
+	// The body is read before the signature can be checked, so a stalled sender must not hold
+	// the connection (and up to 25 MB of buffer) open.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 25<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "could not read body")
@@ -262,7 +265,7 @@ func specFor(p *store.Project, commit *store.Commit) (api.DeploySpec, error) {
 		Ports:   p.Runtime.Ports,
 		Env:     env,
 		Command: p.Runtime.Command,
-		Restart: restart,
+		Restart: restart, MaxRetries: p.Runtime.MaxRetries, MemoryMB: p.Runtime.MemoryMB,
 		Volumes: p.Runtime.Volumes,
 		Network: p.Runtime.Network,
 		Labels:  map[string]string{},

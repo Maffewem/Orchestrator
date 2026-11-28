@@ -2,6 +2,7 @@
 package api
 
 import (
+	"encoding/json"
 	"path"
 	"strings"
 	"time"
@@ -35,6 +36,17 @@ type HostInfo struct {
 	Network []NetAddr `json:"network,omitempty"`
 	// Tunnel describes the cloudflared container the agent runs, when there is one.
 	Tunnel *TunnelInfo `json:"tunnel,omitempty"`
+	// Power is the supply a Compute Blade reports (only sent while its LED profile is "blade").
+	Power *PowerSource `json:"power,omitempty"`
+	// Identify says whether Identify can flash an LED on this device, and why not when it cannot.
+	Identify *IdentifyInfo `json:"identify,omitempty"`
+}
+
+// IdentifyInfo is the agent's own answer to "can you flash an LED?", from what it finds on the device.
+type IdentifyInfo struct {
+	Available bool   `json:"available"`
+	Method    string `json:"method,omitempty"` // what flashes, when available
+	Reason    string `json:"reason,omitempty"` // why not, when unavailable
 }
 
 // TunnelInfo is what the agent knows about its cloudflared container.
@@ -127,6 +139,7 @@ const (
 	CapStream           = "stream"             // live log following and container shells
 	CapInspect          = "inspect"            // container.inspect, used to adopt existing containers
 	CapFileStore        = "filestore"          // file.store, receives server backups
+	CapFileFetch        = "filefetch"          // file.fetch, checksum or upload of a stored server backup; file.store reports the checksum
 	CapCompose          = "compose"            // deploy of a Compose stack, and stack.start/stop/down
 	CapTunnel           = "tunnel"             // tunnel.sync, runs cloudflared
 	CapTunnelUpdate     = "tunnel-update"      // tunnel.sync with Args["update"]: pull the newest cloudflared and recreate; reports its version
@@ -138,8 +151,16 @@ const (
 	CapDedicatedIP      = "dedicated-ip"       // deploy with DeploySpec.Dedicated, and network.check
 	CapThermal          = "thermal"            // fan control and thermal protection (thermal.go)
 	CapDisks            = "disks"              // disk.list/format/partition/mount/unmount and share.mount/unmount
+	CapLimits           = "limits"             // container.update, and DeploySpec.MaxRetries / MemoryMB
+	CapImages           = "images"             // image.flash, boot.get and boot.set (gold images, Raspberry Pi boot order)
 	CapFence            = "fence"              // refuses servers whose epoch is lower than one it has seen, and reports them
 	CapStats            = "stats"              // sends per-container StatsReport with heartbeats, and proxy metrics
+	CapLED              = "led"                // led.list, led.identify and led.config
+	CapConsole          = "console"            // a host terminal (stream kind "console")
+	CapSSH              = "ssh"                // ssh.status, ssh.check, ssh.config, ssh.confirm and ssh.key
+	CapHWMetrics        = "hw-metrics"         // heartbeats carry disk and network rates, load, swap, clock and Raspberry Pi power flags
+	CapPower            = "power"              // device.power: graceful shutdown or restart of the whole machine
+	CapDockerGC         = "docker-gc"          // docker.report and docker.prune, and DeploySpec.KeepImages (old worker images trimmed after a deploy)
 )
 
 // DockerInfo summarises the container engine on a device.
@@ -167,6 +188,67 @@ type Metrics struct {
 	TempC float64 `json:"temp_c,omitempty"`
 	// Sensors lists every temperature sensor the device exposes (SoC, NVMe, and so on).
 	Sensors []TempSensor `json:"sensors,omitempty"`
+
+	// IOWaitPercent is the share of CPU time spent waiting for disk or network I/O since the last report.
+	IOWaitPercent float64 `json:"iowait_percent,omitempty"`
+	// SwapUsed and SwapTotal are in bytes; SwapTotal is 0 when the device has no swap.
+	SwapUsed  uint64 `json:"swap_used,omitempty"`
+	SwapTotal uint64 `json:"swap_total,omitempty"`
+	// OOMKills counts processes the kernel killed for running out of memory since boot.
+	OOMKills uint64 `json:"oom_kills,omitempty"`
+	// ClockMHz is the current CPU clock, and MaxClockMHz the highest the kernel allows.
+	ClockMHz    float64 `json:"clock_mhz,omitempty"`
+	MaxClockMHz float64 `json:"max_clock_mhz,omitempty"`
+	// Disks and Nets are per-device rates since the previous report. They are empty on the first report.
+	Disks []DiskIO `json:"disks,omitempty"`
+	Nets  []NetIO  `json:"nets,omitempty"`
+	// Power is the Raspberry Pi firmware's power and throttling state; nil on other hardware.
+	Power *PowerInfo `json:"power,omitempty"`
+}
+
+// DiskIO is the activity of one physical disk (for example mmcblk0 or nvme0n1).
+type DiskIO struct {
+	Name      string  `json:"name"`
+	ReadBps   float64 `json:"read_bps"`
+	WriteBps  float64 `json:"write_bps"`
+	ReadIOPS  float64 `json:"read_iops"`
+	WriteIOPS float64 `json:"write_iops"`
+	// Busy is the share of time the disk had requests in flight (0-100).
+	Busy float64 `json:"busy"`
+}
+
+// NetIO is the traffic of one network interface.
+type NetIO struct {
+	Name  string  `json:"name"`
+	RxBps float64 `json:"rx_bps"`
+	TxBps float64 `json:"tx_bps"`
+	// Errors counts receive and transmit errors and dropped packets per second.
+	Errors float64 `json:"errors,omitempty"`
+	// Wireless interfaces carry the signal level in dBm (negative; closer to 0 is stronger).
+	Wireless  bool `json:"wireless,omitempty"`
+	SignalDBm int  `json:"signal_dbm,omitempty"`
+}
+
+// PowerInfo is the decoded Raspberry Pi get_throttled word. The Now flags describe the present;
+// the Since flags stay set from the moment the condition first happened until the next reboot.
+type PowerInfo struct {
+	Raw               uint32 `json:"raw"`
+	UnderVoltage      bool   `json:"under_voltage,omitempty"`
+	FreqCapped        bool   `json:"freq_capped,omitempty"`
+	Throttled         bool   `json:"throttled,omitempty"`
+	TempLimit         bool   `json:"temp_limit,omitempty"`
+	SinceUnderVoltage bool   `json:"since_under_voltage,omitempty"`
+	SinceFreqCapped   bool   `json:"since_freq_capped,omitempty"`
+	SinceThrottled    bool   `json:"since_throttled,omitempty"`
+	SinceTempLimit    bool   `json:"since_temp_limit,omitempty"`
+}
+
+// DecodePower splits a get_throttled word into its flags.
+func DecodePower(raw uint32) *PowerInfo {
+	b := func(n uint) bool { return raw&(1<<n) != 0 }
+	return &PowerInfo{Raw: raw,
+		UnderVoltage: b(0), FreqCapped: b(1), Throttled: b(2), TempLimit: b(3),
+		SinceUnderVoltage: b(16), SinceFreqCapped: b(17), SinceThrottled: b(18), SinceTempLimit: b(19)}
 }
 
 // TempSensor is one temperature reading.
@@ -190,6 +272,17 @@ type Container struct {
 	Volumes []string `json:"volumes,omitempty"`
 	// Networks lists the Docker networks the container is attached to with its address and MAC on each.
 	Networks []ContainerNet `json:"networks,omitempty"`
+	// Unstable is set by the server (never the agent) when Docker has restarted the container
+	// repeatedly in the last few minutes, even if it is "running" at this instant.
+	Unstable bool `json:"unstable,omitempty"`
+	// Exit details, set by the agent for stopped containers that exited with 137 or 143. OOMKilled is
+	// Docker's own record that the kernel killed it for running out of memory. StopRequested is set
+	// when Docker logged a stop or kill request just before it died (docker stop, docker kill, a
+	// compose down), which is what a person doing it by hand looks like. A real out-of-memory kill
+	// logs neither.
+	ExitInspected bool `json:"exit_inspected,omitempty"`
+	OOMKilled     bool `json:"oom_killed,omitempty"`
+	StopRequested bool `json:"stop_requested,omitempty"`
 }
 
 // ContainerNet is a container's attachment to one Docker network.
@@ -397,8 +490,12 @@ const (
 	ActionStart   = "container.start"
 	ActionStop    = "container.stop"
 	ActionRestart = "container.restart"
-	ActionLogs    = "container.logs"
-	ActionDeploy  = "deploy"
+	// ActionUpdate changes a running container's restart policy and memory limit in place
+	// (docker update, no recreate): Args["restart"], ["retries"], ["memory_mb"] (0 = unchanged),
+	// and ["stop"]="1" to stop it afterwards.
+	ActionUpdate = "container.update"
+	ActionLogs   = "container.logs"
+	ActionDeploy = "deploy"
 	// ActionBackup streams a container's config and data to the control plane; Args["backup_id"].
 	ActionBackup = "container.backup"
 	// ActionRestore writes a backup's data back into the existing container; Args["backup_id"].
@@ -418,6 +515,9 @@ const (
 	ActionNetworkCheck = "network.check"
 	// ActionFileStore downloads the server backup Args["name"] into the folder Args["dir"], keeping the newest Args["keep"].
 	ActionFileStore = "file.store"
+	// ActionFileFetch reads a stored server backup (Args["name"] in folder Args["dir"]) and returns
+	// its SHA-256 as the output; Args["mode"] == "send" also uploads it to the server.
+	ActionFileFetch = "file.fetch"
 	// ActionServerInstall sets up a new Orchestrator server on this device from the transfer
 	// bundle the current server offers (Args: name, image, port, bundle, password).
 	ActionServerInstall = "server.install"
@@ -429,6 +529,16 @@ const (
 	// ActionTunnelSync runs (or, with an empty Args["token"], removes) the device's cloudflared container.
 	// With Args["update"] == "1" it also pulls the newest image and recreates the container if that changed it.
 	ActionTunnelSync = "tunnel.sync"
+
+	// LED, SSH: see internal/agent/leds.go and sshctl.go. Not part of the generic commands API.
+	ActionLEDList     = "led.list"
+	ActionLEDIdentify = "led.identify"
+	ActionLEDConfig   = "led.config"
+	ActionSSHStatus   = "ssh.status"
+	ActionSSHCheck    = "ssh.check"
+	ActionSSHConfig   = "ssh.config"
+	ActionSSHConfirm  = "ssh.confirm"
+	ActionSSHKey      = "ssh.key"
 	// Disk management (admin only, always sent by the server's disk API, never by the generic commands API).
 	// ActionDiskList reports a DiskReport as JSON. It never changes anything.
 	ActionDiskList = "disk.list"
@@ -442,24 +552,66 @@ const (
 	ActionDiskUnmount = "disk.unmount"
 	// ActionShareMount mounts an SMB or NFS share (Args: kind, source, mountpoint, options, username, password, persist).
 	ActionShareMount = "share.mount"
+
+	// Rebuild from a pooled (gold) image. Admin only, sent by the server's image API, never by the generic commands API.
+	// ActionImageFlash streams the server image Args["image_id"] (checked against Args["sha256"]) onto the whole disk
+	// Args["device"] once Args["confirm"] equals the device path. With Args["enrol"] == "1" it also installs a first-boot
+	// job that runs the agent installer with Args["join_token"] so the rebuilt machine registers itself.
+	ActionImageFlash = "image.flash"
+	// ActionBootGet reports the Raspberry Pi boot order (a BootInfo as JSON). It never changes anything.
+	ActionBootGet = "boot.get"
+	// ActionBootSet stages a new BOOT_ORDER (Args["order"], e.g. "0xf14") once Args["confirm"] equals it. It applies on the next reboot.
+	ActionBootSet = "boot.set"
+	// ActionDevicePower shuts the machine down (Args["mode"] == "poweroff") or restarts it ("reboot") once
+	// Args["confirm"] equals the mode. Admin only, sent by the server's power API, never by the generic commands API.
+	// The agent stops Docker (which stops every container gracefully and keeps their restart policies), syncs the
+	// disks and then asks systemd. The result is reported before any of that starts, because the machine may be
+	// the one the server runs on.
+	ActionDevicePower = "device.power"
 )
+
+// Image is a gold image stored on the server: a raw disk image, optionally compressed.
+type Image struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Arch      string    `json:"arch,omitempty"` // amd64, arm64, armv7 or empty when unknown
+	Notes     string    `json:"notes,omitempty"`
+	Format    string    `json:"format"` // raw, gz, xz or zst
+	Size      int64     `json:"size"`   // bytes stored on the server
+	SHA256    string    `json:"sha256"` // of the stored bytes
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// BootInfo is the boot configuration of a Raspberry Pi.
+type BootInfo struct {
+	Supported bool   `json:"supported"`
+	Reason    string `json:"reason,omitempty"` // why not, when Supported is false
+	Model     string `json:"model,omitempty"`
+	Order     string `json:"order,omitempty"`  // BOOT_ORDER as stored, e.g. "0xf41"
+	Config    string `json:"config,omitempty"` // the whole EEPROM configuration
+}
 
 // DiskReport is what a device reports for disk.list.
 type DiskReport struct {
 	Disks  []Disk      `json:"disks"`
 	Shares []DiskShare `json:"shares"`
+	// Board is the device model (for example "Raspberry Pi Compute Module 5"), when the system reports one.
+	Board string `json:"board,omitempty"`
 }
 
 // Disk is a block device (a whole disk or loop device) with its partitions.
 type Disk struct {
-	Path        string   `json:"path"`
-	Kind        string   `json:"kind"` // disk, loop
-	SizeBytes   int64    `json:"size_bytes"`
-	Model       string   `json:"model,omitempty"`
-	Serial      string   `json:"serial,omitempty"`
-	Transport   string   `json:"transport,omitempty"`
-	Removable   bool     `json:"removable,omitempty"`
-	Rotational  bool     `json:"rotational,omitempty"`
+	Path       string `json:"path"`
+	Kind       string `json:"kind"` // disk, loop
+	SizeBytes  int64  `json:"size_bytes"`
+	Model      string `json:"model,omitempty"`
+	Serial     string `json:"serial,omitempty"`
+	Transport  string `json:"transport,omitempty"`
+	Removable  bool   `json:"removable,omitempty"`
+	Rotational bool   `json:"rotational,omitempty"`
+	// Medium is "emmc" or "sd" for MMC-bus devices (from the kernel), empty when unknown.
+	Medium      string   `json:"medium,omitempty"`
 	BackingFile string   `json:"backing_file,omitempty"`
 	Volume      Volume   `json:"volume"`
 	Partitions  []Volume `json:"partitions,omitempty"`
@@ -497,15 +649,17 @@ type DiskShare struct {
 // ContainerSpec is a running container's configuration, translated into what a DeploySpec can
 // express. Anything the translation cannot carry over is named in Unsupported.
 type ContainerSpec struct {
-	Name    string            `json:"name"`
-	Image   string            `json:"image"`
-	Env     []string          `json:"env,omitempty"`
-	Command []string          `json:"command,omitempty"`
-	Ports   []string          `json:"ports,omitempty"`
-	Volumes []string          `json:"volumes,omitempty"`
-	Labels  map[string]string `json:"labels,omitempty"`
-	Restart string            `json:"restart,omitempty"`
-	Network string            `json:"network,omitempty"`
+	Name       string            `json:"name"`
+	Image      string            `json:"image"`
+	Env        []string          `json:"env,omitempty"`
+	Command    []string          `json:"command,omitempty"`
+	Ports      []string          `json:"ports,omitempty"`
+	Volumes    []string          `json:"volumes,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	Restart    string            `json:"restart,omitempty"`
+	MaxRetries int               `json:"max_retries,omitempty"`
+	MemoryMB   int               `json:"memory_mb,omitempty"`
+	Network    string            `json:"network,omitempty"`
 	// Unsupported lists settings that a redeploy would lose (privileged mode, devices, limits, ...).
 	Unsupported []string `json:"unsupported,omitempty"`
 }
@@ -515,6 +669,7 @@ type AgentUpdateInfo struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
 	URL     string `json:"url"` // path on the control plane
+	Sig     string `json:"sig,omitempty"`
 }
 
 // Command is work queued by the control plane for a device's agent.
@@ -530,6 +685,10 @@ type Command struct {
 	Error     string            `json:"error,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
 	UpdatedAt time.Time         `json:"updated_at"`
+	// Sig is the control plane's signature over the rest of the command (see sign.go).
+	Sig string `json:"sig,omitempty"`
+
+	raw json.RawMessage // the bytes this command arrived as; see UnmarshalJSON
 }
 
 // Command statuses.
@@ -560,6 +719,10 @@ type DeploySpec struct {
 	Command []string `json:"command,omitempty"`
 	// Restart is a Docker restart policy name: no, always, unless-stopped, on-failure.
 	Restart string `json:"restart,omitempty"`
+	// MaxRetries caps restarts for the on-failure policy (0 = Docker's default, unlimited).
+	MaxRetries int `json:"max_retries,omitempty"`
+	// MemoryMB is a hard memory limit in MiB (swap is limited to the same); 0 means no limit.
+	MemoryMB int `json:"memory_mb,omitempty"`
 	// Build, when set, builds Image on the device instead of pulling it.
 	Build *BuildSpec `json:"build,omitempty"`
 	// Labels are added to the container.
@@ -573,6 +736,12 @@ type DeploySpec struct {
 	Dedicated *DedicatedIP `json:"dedicated,omitempty"`
 	// Compose, when set, makes this a Compose stack: Service is the stack (project) name and Image is unused.
 	Compose *ComposeSpec `json:"compose,omitempty"`
+	// ImageDigest is the content digest (sha256:...) the pulled Image resolved to, recorded after
+	// a successful deployment so a rollback can pull exactly that version while the registry has it.
+	ImageDigest string `json:"image_digest,omitempty"`
+	// KeepImages, when above zero, trims older images of this worker's own build after a
+	// successful deploy, leaving the newest KeepImages (the running one is never removed).
+	KeepImages int `json:"keep_images,omitempty"`
 	// Reuse lets the agent skip the build when Image already exists on the device (rollbacks).
 	Reuse bool `json:"reuse,omitempty"`
 	// Cloudflare, when set, makes this a deployment to Cloudflare Pages or Workers. The control
@@ -712,6 +881,8 @@ type LogLine struct {
 const (
 	StreamLogs  = "logs"
 	StreamShell = "shell"
+	// StreamConsole is a terminal on the device itself, not inside a container.
+	StreamConsole = "console"
 )
 
 // StreamRequest is a stream the control plane wants the agent to open.
@@ -722,6 +893,7 @@ type StreamRequest struct {
 	Tail      int    `json:"tail,omitempty"`
 	Cols      int    `json:"cols,omitempty"`
 	Rows      int    `json:"rows,omitempty"`
+	Sig       string `json:"sig,omitempty"`
 }
 
 // StreamPoll is the answer to the agent's long-poll for new streams.
@@ -753,4 +925,57 @@ func LooksLikeComposeFile(p string) bool {
 		return false
 	}
 	return strings.Contains(b, "compose") || strings.Contains(b, "stack")
+}
+
+// Docker storage housekeeping. Orchestrator builds an image per commit and pulls new tags over
+// old ones, so a device collects images; these types describe what is there and what a prune did.
+const (
+	// ActionDockerReport returns a DockerStorage as JSON and never changes anything.
+	ActionDockerReport = "docker.report"
+	// ActionDockerPrune removes unused images and build cache and returns a DockerPruneResult as
+	// JSON. Args: keep (newest images per worker to keep), trim=1, dangling=1, unused=1,
+	// build_cache=1, cache_hours (0 = all of it).
+	ActionDockerPrune = "docker.prune"
+)
+
+// DockerImageVersion is one tagged image of a worker built on the device.
+type DockerImageVersion struct {
+	Tag       string `json:"tag"`
+	ID        string `json:"id"`
+	Size      int64  `json:"size"`
+	Created   int64  `json:"created"`
+	InUse     bool   `json:"in_use"`
+	Removable bool   `json:"removable"` // a prune with the current keep setting would remove it
+}
+
+// DockerImageGroup is every built image of one worker, newest first.
+type DockerImageGroup struct {
+	Repo     string               `json:"repo"`
+	Worker   string               `json:"worker"`
+	Orphaned bool                 `json:"orphaned"` // no container of this name exists on the device
+	Versions []DockerImageVersion `json:"versions"`
+}
+
+// DockerStorage is what a device's Docker engine holds.
+type DockerStorage struct {
+	RootDir        string             `json:"root_dir"`
+	Keep           int                `json:"keep"`
+	Images         int                `json:"images"`
+	ImagesSize     int64              `json:"images_size"`
+	LayersSize     int64              `json:"layers_size"` // shared layers counted once
+	Dangling       int                `json:"dangling"`
+	DanglingSize   int64              `json:"dangling_size"`
+	Unused         int                `json:"unused"` // tagged images no container uses, built or pulled
+	UnusedSize     int64              `json:"unused_size"`
+	Workers        []DockerImageGroup `json:"workers"`
+	BuildCache     int64              `json:"build_cache"`
+	BuildCacheFree int64              `json:"build_cache_reclaimable"`
+	Reclaimable    int64              `json:"reclaimable"` // dangling + removable worker images + reclaimable cache (an estimate)
+}
+
+// DockerPruneResult is what a prune did.
+type DockerPruneResult struct {
+	ImagesRemoved int      `json:"images_removed"`
+	Reclaimed     int64    `json:"reclaimed"`
+	Steps         []string `json:"steps"`
 }

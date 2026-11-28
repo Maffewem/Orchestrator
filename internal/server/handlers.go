@@ -25,13 +25,22 @@ type DeviceView struct {
 	Proxy string `json:"proxy"`
 	// Link is how the agent reaches this server: https | http | unknown.
 	Link string `json:"agent_link"`
+	// ContainerIssues explains each failing container, with the numbers behind it and what to do.
+	ContainerIssues []ContainerIssue `json:"container_issues"`
 	// NetworkNotice is a change to the device's addresses or to the address it reaches the server
 	// at, shown until someone acknowledges it.
 	NetworkNotice *NetNotice `json:"network_notice,omitempty"`
+	// Power is a shutdown or restart that was asked for and has not finished (the device has not come back).
+	Power *powerPending `json:"power,omitempty"`
+	// PowerImpact is set on the single-device endpoint: what taking the device down affects.
+	PowerImpact *PowerImpact `json:"power_impact,omitempty"`
+	// IdentifyingUntil is set while the device flashes its LEDs.
+	IdentifyingUntil *time.Time `json:"identifying_until,omitempty"`
 }
 
 func (s *Server) view(d *store.Device) DeviceView {
-	v := DeviceView{Device: d, Status: "online", Health: "ok", Issues: []string{}, Proxy: proxyState(d), Link: s.agentLink(d.ID)}
+	v := DeviceView{Device: d, Status: "online", Health: "ok", Issues: []string{}, ContainerIssues: []ContainerIssue{}, Proxy: proxyState(d), Link: s.agentLink(d.ID), IdentifyingUntil: s.flashing.get(d.ID)}
+	v.Power = s.loadPower(context.Background(), d.ID)
 	if d.Offline || time.Since(d.LastSeen) > s.offlineAfter() {
 		v.Status = "offline"
 		v.Health = "critical"
@@ -80,6 +89,10 @@ func (s *Server) view(d *store.Device) DeviceView {
 		}
 	}
 	warn, crit := s.tempThresholds(context.Background())
+	// A blade on a 5 V-only supply can brown out under sustained load (it has about 15 W; PoE+ has 30 W).
+	if p := d.Host.Power; p != nil && p.Source == api.PowerBasic && d.Host.CPUs > 0 && d.Metrics.Load5/float64(d.Host.CPUs) >= 1 {
+		raise("warning", "Heavily loaded while powered by a 5 V-only supply (up to 15 W); PoE+ gives up to 30 W")
+	}
 	switch t := d.Metrics.TempC; {
 	case t >= crit:
 		raise("critical", fmt.Sprintf("Temperature is %.0f°C (critical at %.0f°C)", t, crit))
@@ -94,23 +107,77 @@ func (s *Server) view(d *store.Device) DeviceView {
 	for _, m := range warn2 {
 		raise("warning", m)
 	}
+	for _, w := range s.hardwareIssues(d.ID, d.Metrics) {
+		raise("warning", w)
+	}
 
 	// Container failures that point at the device rather than the app: crash loops and kills
-	// by the kernel's out-of-memory killer (exit code 137).
-	var looping, killed []string
-	for _, c := range d.Containers {
+	// by the kernel's out-of-memory killer (exit code 137). A container the dashboard stopped on
+	// purpose, or one someone acknowledged, is listed but does not raise the device's health.
+	marked, unstable := s.markUnstable(d.ID, d.Containers)
+	if len(unstable) > 0 {
+		dc := *d
+		dc.Containers = marked
+		v.Device = &dc
+	}
+	oomed := s.oomKilled(d.ID, marked)
+	isUnstable := map[string]bool{}
+	for _, n := range unstable {
+		isUnstable[n] = true
+	}
+	var projects []*store.Project
+	var kinds = map[string]string{}
+	var order []api.Container
+	for _, c := range marked {
+		kind := ""
 		switch {
-		case c.State == "restarting" || c.State == "dead":
-			looping = append(looping, c.Name)
+		case oomed[c.Name], c.State == "exited" && c.OOMKilled:
+			kind = "oom"
+		case isUnstable[c.Name]:
+			kind = "loop"
+		case c.State == "dead":
+			kind = "dead"
+		case c.State == "exited" && c.StopRequested:
+			// docker stop / kill / compose down on the device: not a failure, whatever the exit code
 		case c.State == "exited" && strings.Contains(c.Status, "(137)"):
-			killed = append(killed, c.Name)
+			kind = "killed"
 		}
+		if kind == "" {
+			s.dismissedFor(d.ID, c) // lets a recovered container's old dismissal lapse
+			continue
+		}
+		if dm, ok := s.dismissedFor(d.ID, c); ok && dm.Reason == "manual" && kind == "killed" {
+			continue // we stopped it ourselves
+		}
+		kinds[c.Name] = kind
+		order = append(order, c)
 	}
-	if len(looping) > 0 {
-		raise("warning", "Containers restarting or dead: "+strings.Join(looping, ", "))
+	if len(order) > 0 && s.store != nil {
+		projects, _ = s.store.ListProjects(context.Background())
 	}
-	if len(killed) > 0 {
-		raise("warning", "Containers killed (exit 137, often out of memory): "+strings.Join(killed, ", "))
+	byKind := map[string][]string{}
+	for _, c := range order {
+		is := s.describeContainerIssue(context.Background(), d, c, kinds[c.Name], projects)
+		if dm, ok := s.dismissedFor(d.ID, c); ok && dm.Reason == "ack" {
+			is.Acked, is.AckedBy = true, dm.By
+		} else if !(is.Kind == "killed" && c.ExitInspected) {
+			// An exit 137 that Docker did not blame on memory and did not log a stop for is listed
+			// with its explanation but is not a device warning.
+			byKind[is.Kind] = append(byKind[is.Kind], c.Name)
+		}
+		v.ContainerIssues = append(v.ContainerIssues, is)
+	}
+	if n := byKind["loop"]; len(n) > 0 {
+		raise("warning", "Containers restarting repeatedly: "+strings.Join(n, ", "))
+	}
+	if n := byKind["dead"]; len(n) > 0 {
+		raise("warning", "Containers dead: "+strings.Join(n, ", "))
+	}
+	if n := byKind["oom"]; len(n) > 0 {
+		raise("warning", "Containers killed for running out of memory: "+strings.Join(n, ", ")+". Raise the memory limit in the project settings, or free memory on the device")
+	}
+	if n := byKind["killed"]; len(n) > 0 {
+		raise("warning", "Containers killed (exit 137, possibly out of memory): "+strings.Join(n, ", "))
 	}
 	return v
 }
@@ -132,12 +199,17 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
+	enrolID := ""
 	if join == "" || subtle.ConstantTimeCompare([]byte(req.JoinToken), []byte(join)) != 1 {
-		s.logins.fail(key)
-		writeError(w, http.StatusUnauthorized, "invalid join token")
-		return
+		// Not the shared join token: it may be a scoped enrolment token (expiring, limited, revocable).
+		if enrolID = s.useEnrol(r, req.JoinToken); enrolID == "" {
+			s.logins.fail(key)
+			writeError(w, http.StatusUnauthorized, "invalid join token")
+			return
+		}
 	}
-	name := strings.TrimSpace(req.Name)
+	clampHost(&req.Host)
+	name := clampText(req.Name, 100)
 	if name == "" {
 		name = req.Host.Hostname
 	}
@@ -146,18 +218,31 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	// An agent that lost its saved identity (reinstalled, state file wiped, token rejected) must not
 	// leave an offline twin behind: take over the matching offline device instead.
-	d, token, err := s.store.ReenrollDevice(r.Context(), name, req.Host)
+	// Taking over an existing device's identity is a power of the shared join token only: a scoped
+	// enrolment token (made to be left on a card or a disk) can only add new devices.
+	var d *store.Device
+	var token string
+	if enrolID == "" {
+		d, token, err = s.store.ReenrollDevice(r.Context(), name, req.Host)
+	}
 	if err == nil && d != nil {
 		s.event(r.Context(), d.ID, "info", "device.reenrolled", fmt.Sprintf("%s re-registered and kept its existing record", d.Name))
 	} else if err == nil {
-		d, token, err = s.store.CreateDevice(r.Context(), name, cleanLabels(req.Labels), req.Host)
+		d, token, err = s.store.CreateDevice(r.Context(), name, clampLabels(req.Labels), req.Host)
 		if err == nil {
 			s.event(r.Context(), d.ID, "info", "device.registered", fmt.Sprintf("%s was added", d.Name))
 		}
 	}
 	if err != nil {
+		if enrolID != "" {
+			s.releaseEnrol(r, enrolID)
+		}
 		s.internal(w, err)
 		return
+	}
+	if enrolID != "" {
+		s.noteEnrolDevice(r, enrolID, d.Name)
+		s.event(r.Context(), d.ID, "info", "enrol.used", d.Name+" registered with an enrolment token")
 	}
 	s.applyDeviceSetup(r.Context(), d, req.Setup)
 	writeJSON(w, http.StatusCreated, api.RegisterResponse{DeviceID: d.ID, AgentToken: token, ServerKey: s.serverKey()})
@@ -171,6 +256,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.noteAgentLink(d.ID, r)
 	ctx := r.Context()
+	clampHost(&req.Host)
 	if err := s.store.UpdateDeviceState(ctx, d.ID, req.Host, req.Metrics, req.Containers); err != nil {
 		s.internal(w, err)
 		return
@@ -178,10 +264,11 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if d.Offline {
 		s.event(ctx, d.ID, "info", "device.online", d.Name+" is back online")
 	}
+	s.powerReturned(ctx, d, req.Metrics)
 	s.diffContainers(r, d, req.Containers)
 	s.noteNetworkChanges(ctx, d, req.Host)
 
-	s.metrics.add(d.ID, req.Metrics)
+	s.recordHistory(ctx, d.ID, s.metrics.add(d.ID, req.Metrics))
 	s.ingestStats(ctx, d, req.Containers, req.Stats)
 	s.noteStale(ctx, d.Name, d.ID, req.StaleServers)
 	s.ingestThermal(ctx, d.ID, req.Thermal)
@@ -200,6 +287,14 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	withCredentials(cmds, s.githubToken(ctx))
+	// A one-use enrolment token for a rebuilt machine is added only here, in the response to the device that will
+	// write the image, so it is never kept in the command history that dashboard users can read.
+	for i := range cmds {
+		if cmds[i].Action == api.ActionImageFlash && cmds[i].Args["enrol"] == "1" {
+			cmds[i].Args["join_token"] = s.takePlain(r, cmds[i].ID)
+		}
+	}
+	s.signCommands(cmds)
 	cancel, _ := s.store.RecentlyCancelled(ctx, d.ID, time.Now().Add(-15*time.Minute))
 	writeJSON(w, http.StatusOK, api.HeartbeatResponse{
 		Cancel:          cancel,
@@ -303,6 +398,26 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 			state, level = "failed ("+res.Error+")", "error"
 		}
 		s.event(r.Context(), d.ID, level, c.Action, diskSummary(c.Args["by"], c.Action, c.Args, d.Name, state))
+	case api.ActionDockerPrune:
+		s.dockerPruneResult(r.Context(), d, c, res)
+	case api.ActionDockerReport:
+		if !res.OK {
+			s.event(r.Context(), d.ID, "error", "docker.report", fmt.Sprintf("Reading Docker storage on %s failed: %s", d.Name, res.Error))
+		}
+	case api.ActionImageFlash:
+		state, level := "succeeded", "info"
+		if !res.OK {
+			state, level = "failed ("+res.Error+")", "error"
+		}
+		s.event(r.Context(), d.ID, level, c.Action, imageSummary(c.Args["by"], c.Args, d.Name, state))
+	case api.ActionBootSet:
+		state, level := "succeeded", "info"
+		if !res.OK {
+			state, level = "failed ("+res.Error+")", "error"
+		}
+		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: set boot order to %s %s on %s", c.Args["by"], c.Args["order"], state, d.Name))
+	case api.ActionDevicePower:
+		s.powerResult(r.Context(), d, c, res)
 	case api.ActionRemove:
 		if !res.OK {
 			s.event(r.Context(), d.ID, "error", "container.remove", fmt.Sprintf("Removing %s failed: %s", c.Target, res.Error))
@@ -420,7 +535,10 @@ func (s *Server) lookupDevice(w http.ResponseWriter, r *http.Request) (*store.De
 
 func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	if d, ok := s.lookupDevice(w, r); ok {
-		writeJSON(w, http.StatusOK, s.view(d))
+		v := s.view(d)
+		imp := s.powerImpact(r.Context(), d)
+		v.PowerImpact = &imp
+		writeJSON(w, http.StatusOK, v)
 	}
 }
 
@@ -442,7 +560,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Name != nil {
-		name := strings.TrimSpace(*req.Name)
+		name := clampText(*req.Name, 100)
 		if name == "" {
 			writeError(w, http.StatusBadRequest, "name cannot be empty")
 			return
@@ -450,7 +568,7 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		d.Name = name
 	}
 	if req.Labels != nil {
-		d.Labels = cleanLabels(*req.Labels)
+		d.Labels = clampLabels(*req.Labels)
 	}
 	if err := s.store.UpdateDeviceMeta(r.Context(), d.ID, d.Name, d.Labels); err != nil {
 		s.internal(w, err)
@@ -519,6 +637,7 @@ var allowedActions = map[string]bool{
 	api.ActionStart:   true,
 	api.ActionStop:    true,
 	api.ActionRestart: true,
+	api.ActionUpdate:  true,
 	api.ActionLogs:    true,
 	api.ActionRemove:  true,
 }
@@ -550,6 +669,28 @@ func (s *Server) handleCreateCommand(w http.ResponseWriter, r *http.Request) {
 	if !known {
 		writeError(w, http.StatusBadRequest, "container is not known on this device")
 		return
+	}
+	if req.Action == api.ActionUpdate {
+		if !hasCap(d, api.CapLimits) {
+			writeError(w, http.StatusConflict, "this device's agent is too old to change restart limits; update it from the Updates page first")
+			return
+		}
+		if !restarts[req.Args["restart"]] {
+			writeError(w, http.StatusBadRequest, "unknown restart policy")
+			return
+		}
+		for _, k := range []string{"retries", "memory_mb"} {
+			if v := req.Args[k]; v != "" {
+				if n, err := strconv.Atoi(v); err != nil || n < 0 || n > 4<<20 {
+					writeError(w, http.StatusBadRequest, k+" should be a non-negative number")
+					return
+				}
+			}
+		}
+		req.Args = map[string]string{"restart": req.Args["restart"], "retries": req.Args["retries"], "memory_mb": req.Args["memory_mb"], "stop": req.Args["stop"]}
+	}
+	if c := findContainerByID(d, req.Target); c != nil && (req.Action == api.ActionStop || req.Action == api.ActionRemove || (req.Action == api.ActionUpdate && req.Args["stop"] == "1")) {
+		s.markStopped(r.Context(), d.ID, *c)
 	}
 	if req.Action == api.ActionRemove {
 		// The agent removes by name. Orchestrator's own containers and containers of projects that
@@ -642,7 +783,8 @@ func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
 		if addrs == nil {
 			addrs = []string{}
 		}
-		for _, c := range d.Containers {
+		marked, _ := s.markUnstable(d.ID, d.Containers)
+		for _, c := range marked {
 			fc := fleetContainer{Container: c, DeviceID: d.ID, DeviceName: d.Name, DeviceStatus: status, DeviceAddresses: addrs}
 			if id := c.Labels["orchestrator.project"]; names[id] != "" {
 				fc.ProjectID, fc.ProjectName = id, names[id]
@@ -690,6 +832,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"ssl_mode":                   s.sslMode(r.Context()),
 		"security":                   s.securityView(r.Context()),
 		"temperature":                s.tempView(r.Context()),
+		"docker_gc":                  s.dockerGCView(r.Context()),
 		"sso":                        s.ssoView(r.Context()),
 		"https":                      s.httpsView(r.Context()),
 		"github": map[string]any{
@@ -740,6 +883,48 @@ func (s *Server) handleRotateJoinToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"join_token": tok})
 }
 
+// clampText trims s, drops control characters and cuts it to at most n runes. Names that come from
+// a device or a dashboard form are shown on every page and end up in events, so they stay short.
+func clampText(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if r := []rune(s); len(r) > n {
+		return strings.TrimSpace(string(r[:n]))
+	}
+	return s
+}
+
+// clampHost bounds what a registering or heartbeating agent can make the server store and serve.
+func clampHost(h *api.HostInfo) {
+	h.Hostname, h.OS, h.Platform, h.Arch = clampText(h.Hostname, 253), clampText(h.OS, 40), clampText(h.Platform, 120), clampText(h.Arch, 40)
+	h.Kernel, h.Model, h.AgentVersion = clampText(h.Kernel, 120), clampText(h.Model, 120), clampText(h.AgentVersion, 60)
+	if len(h.Addresses) > 64 {
+		h.Addresses = h.Addresses[:64]
+	}
+	for i, a := range h.Addresses {
+		h.Addresses[i] = clampText(a, 64)
+	}
+	if len(h.Capabilities) > 256 {
+		h.Capabilities = h.Capabilities[:256]
+	}
+}
+
+// clampLabels keeps a device's labels few and short.
+func clampLabels(in []string) []string {
+	out := cleanLabels(in)
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	for i, l := range out {
+		out[i] = clampText(l, 40)
+	}
+	return out
+}
+
 func cleanLabels(in []string) []string {
 	out := []string{}
 	seen := map[string]bool{}
@@ -752,4 +937,13 @@ func cleanLabels(in []string) []string {
 		out = append(out, l)
 	}
 	return out
+}
+
+func findContainerByID(d *store.Device, id string) *api.Container {
+	for i := range d.Containers {
+		if d.Containers[i].ID == id {
+			return &d.Containers[i]
+		}
+	}
+	return nil
 }

@@ -70,39 +70,42 @@ type Config struct {
 }
 
 type Server struct {
-	identity      ed25519.PrivateKey // proves to agents that this is their server; see discover.go
-	netNotes      netNotices         // recent network changes per device; see connectivity.go
-	store         *store.Store
-	cfg           Config
-	log           *slog.Logger
-	adminHash     string
-	githubAPI     string
-	cloudflareAPI string
-	metrics       *metricsHistory
-	thermal       thermalStatuses // each agent's last thermal report; see thermalpolicy.go
-	wstats        *workerStats
-	logins        limiter
-	gateOK        gateCache // recently verified worker-login credentials; see auth.go
-	trusted       []*net.IPNet
-	sums          sync.Map // agent binary name -> [stamp, sha256]
-	cfdMu         sync.Mutex
-	cfdLatest     string    // newest cloudflared release, see tunnel_update.go
-	cfdTried      time.Time // last lookup, successful or not
-	cfdURL        string    // release lookup URL; tests point it elsewhere
-	mig           migrations
-	links         sync.Map      // device id -> whether its last heartbeat used HTTPS
-	migratePoll   time.Duration // test hook; 2s when zero
-	cluster       clusterState
-	moveTick      time.Duration // test hook: how often a server move polls; 2s when zero
-	moveFrozen    atomic.Bool   // a server move is under way: dashboard changes are paused
-	standbyTo     atomic.Pointer[string]
-	haRole        atomic.Pointer[string] // see ha.go
-	haEpoch       atomic.Int64
-	haPeer        atomic.Pointer[string] // the paired standby's address, on an active server
-	stale         staleServers           // stale servers agents reported, see fence.go
-	haLastPull    atomic.Int64           // unix time the standby last fetched a copy
-	haTick        time.Duration          // test hook; 15s when zero
-	haRestartIn   time.Duration          // test hook: overrides the delay before an HA restart
+	identity         ed25519.PrivateKey // proves to agents that this is their server; see discover.go
+	netNotes         netNotices         // recent network changes per device; see connectivity.go
+	dismissed        dismissals         // acknowledged or expected container failures; see containerissues.go
+	store            *store.Store
+	cfg              Config
+	log              *slog.Logger
+	adminHash        string
+	githubAPI        string
+	cloudflareAPI    string
+	metrics          *metricsHistory
+	hist             *deviceHistory
+	thermal          thermalStatuses // each agent's last thermal report; see thermalpolicy.go
+	wstats           *workerStats
+	logins           limiter
+	gateOK           gateCache // recently verified worker-login credentials; see auth.go
+	trusted          []*net.IPNet
+	sums             sync.Map // agent binary name -> [stamp, sha256]
+	cfdMu            sync.Mutex
+	cfdLatest        string    // newest cloudflared release, see tunnel_update.go
+	cfdTried         time.Time // last lookup, successful or not
+	cfdURL           string    // release lookup URL; tests point it elsewhere
+	mig              migrations
+	links            sync.Map      // device id -> whether its last heartbeat used HTTPS
+	migratePoll      time.Duration // test hook; 2s when zero
+	cluster          clusterState
+	moveTick         time.Duration // test hook: how often a server move polls; 2s when zero
+	moveFrozen       atomic.Bool   // a server move is under way: dashboard changes are paused
+	standbyTo        atomic.Pointer[string]
+	haRole           atomic.Pointer[string] // see ha.go
+	haEpoch          atomic.Int64
+	haPeer           atomic.Pointer[string] // the paired standby's address, on an active server
+	stale            staleServers           // stale servers agents reported, see fence.go
+	haLastPull       atomic.Int64           // unix time the standby last fetched a copy
+	haTick           time.Duration          // test hook; 15s when zero
+	haRestartIn      time.Duration          // test hook: overrides the delay before an HA restart
+	lastHousekeeping atomic.Int64           // unix time of the last hourly cleanup
 
 	docker *agent.Docker // nil when no Docker client could be configured
 	up     *updateState
@@ -111,6 +114,7 @@ type Server struct {
 	// previewMu serialises preview syncs so a webhook and the poller can't race.
 	previewMu     sync.Mutex
 	streams       *streamHub
+	flashing      identifyHub // devices that are flashing their LEDs; see hardware.go
 	sso           ssoState
 	https         httpsState
 	ssoGitHubURL  string // overrides https://github.com in tests
@@ -156,7 +160,7 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Server, string, err
 	if cfg.DockerHost == "" {
 		cfg.DockerHost = "unix:///var/run/docker.sock"
 	}
-	s := &Server{store: st, cfg: cfg, log: cfg.Logger, githubAPI: cfg.GitHubAPI, cloudflareAPI: "https://api.cloudflare.com/client/v4", metrics: newMetricsHistory(720), wstats: newWorkerStats(), polled: map[string]string{}, up: newUpdateState(), streams: newStreamHub(), trusted: trusted, cfSem: make(chan struct{}, cfMaxConcurrentBuilds)}
+	s := &Server{store: st, cfg: cfg, log: cfg.Logger, githubAPI: cfg.GitHubAPI, cloudflareAPI: "https://api.cloudflare.com/client/v4", metrics: newMetricsHistory(720), hist: newDeviceHistory(), wstats: newWorkerStats(), polled: map[string]string{}, up: newUpdateState(), streams: newStreamHub(), trusted: trusted, cfSem: make(chan struct{}, cfMaxConcurrentBuilds)}
 	s.docker, _ = agent.NewDocker(cfg.DockerHost)
 	s.mig.persist = s.persistMigration
 
@@ -209,6 +213,7 @@ func (s *Server) Run(ctx context.Context) {
 	s.recoverCloudflare(ctx)
 	s.recoverMove(ctx)
 	go s.cfMonitorLoop(ctx)
+	s.primeMetrics(ctx)
 	go s.metricsPruneLoop(ctx)
 	go s.pollLoop(ctx)
 	go s.updateLoop(ctx)
@@ -244,8 +249,29 @@ func (s *Server) sweep(ctx context.Context) {
 		}
 	}
 	s.clusterSweep(ctx)
+	s.housekeeping(ctx)
 	if _, err := s.store.ExpireCommands(ctx, time.Now().Add(-2*time.Minute), time.Now().Add(-30*time.Minute)); err != nil {
 		s.log.Error("expire commands", "err", err)
+	}
+}
+
+// maxEvents is how many activity entries are kept; older ones are deleted (about 30 MB at most).
+const maxEvents = 200_000
+
+// housekeeping runs hourly: it removes expired sign-in sessions and trims the activity log, so
+// neither grows for ever.
+func (s *Server) housekeeping(ctx context.Context) {
+	last := s.lastHousekeeping.Load()
+	if now := time.Now().Unix(); now-last < 3600 || !s.lastHousekeeping.CompareAndSwap(last, now) {
+		return
+	}
+	if err := s.store.PurgeSessions(ctx); err != nil {
+		s.log.Error("purge sessions", "err", err)
+	}
+	if n, err := s.store.PruneEvents(ctx, maxEvents); err != nil {
+		s.log.Error("prune events", "err", err)
+	} else if n > 0 {
+		s.log.Info("trimmed the activity log", "deleted", n)
 	}
 }
 
@@ -274,6 +300,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/agent/streams/{id}/output", s.agentAuth(s.handleAgentStreamOutput))
 	mux.Handle("GET /api/agent/streams/{id}/input", s.agentAuth(s.handleAgentStreamInput))
 	mux.Handle("GET /api/agent/server-backups/{name}", s.agentAuth(s.handleAgentServerBackup))
+	mux.Handle("PUT /api/agent/server-backups/{name}", s.agentAuth(s.handleAgentServerBackupUpload))
+	mux.Handle("GET /api/agent/images/{id}", s.agentAuth(s.handleAgentImage))
 	mux.Handle("GET /api/agent/update", s.agentAuth(s.handleAgentUpdateInfo))
 
 	// GitHub push webhooks, authenticated by their HMAC signature.
@@ -314,6 +342,7 @@ func (s *Server) Handler() http.Handler {
 	admin("PUT /api/projects/{id}/metrics/prefs", s.handleSetProjectMetricPrefs)
 	admin("PATCH /api/devices/{id}", s.handleUpdateDevice)
 	admin("POST /api/devices/{id}/network-notice/ack", s.handleAckNetNotice)
+	admin("POST /api/devices/{id}/container-alerts/ack", s.handleAckContainerIssue)
 	admin("DELETE /api/devices/{id}", s.handleDeleteDevice)
 	admin("POST /api/devices/{id}/commands", s.handleCreateCommand)
 	admin("GET /api/containers", s.handleListContainers)
@@ -354,6 +383,16 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/devices/{id}/dedicated/check", s.handleCheckDedicated)
 	admin("GET /api/devices/{id}/disks", s.handleListDisks)
 	admin("POST /api/devices/{id}/disks/{action}", s.handleDiskAction)
+	admin("GET /api/enrol-tokens", s.handleListEnrolTokens)
+	admin("POST /api/enrol-tokens", s.handleCreateEnrolToken)
+	admin("DELETE /api/enrol-tokens/{id}", s.handleRevokeEnrolToken)
+	admin("GET /api/images", s.handleListImages)
+	admin("POST /api/images", s.handleUploadImage)
+	admin("DELETE /api/images/{id}", s.handleDeleteImage)
+	admin("POST /api/devices/{id}/images/flash", s.handleFlashImage)
+	admin("POST /api/devices/{id}/power", s.handleDevicePower)
+	admin("GET /api/devices/{id}/boot", s.handleGetBoot)
+	admin("POST /api/devices/{id}/boot", s.handleSetBoot)
 	admin("GET /api/projects/{id}/migration", s.handleGetMigration)
 	admin("GET /api/cluster", s.handleGetCluster)
 	admin("PUT /api/cluster", s.handleSetCluster)
@@ -376,6 +415,15 @@ func (s *Server) Handler() http.Handler {
 	admin("PUT /api/projects/{id}/previews/settings", s.handleSetPreviewSettings)
 	admin("DELETE /api/projects/{id}/previews/{pid}", s.handleDeletePreview)
 	admin("POST /api/devices/{id}/streams", s.handleOpenStream)
+	admin("GET /api/devices/{id}/leds", s.handleListLEDs)
+	admin("POST /api/devices/{id}/leds/identify", s.handleFlashLEDs)
+	admin("PUT /api/devices/{id}/leds/config", s.handleSetLEDConfig)
+	admin("GET /api/devices/{id}/ssh", s.handleSSHStatus)
+	admin("POST /api/devices/{id}/ssh/check", s.handleSSHCheck)
+	admin("PUT /api/devices/{id}/ssh/config", s.handleSSHConfig)
+	admin("POST /api/devices/{id}/ssh/confirm", s.handleSSHConfirm)
+	admin("POST /api/devices/{id}/ssh/keys", s.handleSSHAddKey)
+	admin("POST /api/devices/{id}/ssh/keys/remove", s.handleSSHRemoveKey)
 	admin("GET /api/streams/{id}/output", s.handleStreamOutput)
 	admin("POST /api/streams/{id}/input", s.handleStreamInput)
 	admin("DELETE /api/streams/{id}", s.handleCloseStream)
@@ -414,11 +462,18 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET "+moveBundlePath, s.agentAuth(s.handleMoveBundle))
 	admin("PUT /api/settings/security", s.handleSetSecurity)
 	admin("PUT /api/settings/temperature", s.handleSetTemperature)
+	admin("GET /api/settings/device-metrics", s.handleGetDeviceMetricsSettings)
+	admin("PUT /api/settings/device-metrics", s.handleSetDeviceMetricsSettings)
+	admin("PUT /api/settings/docker-gc", s.handleSetDockerGC)
+	admin("GET /api/devices/{id}/docker", s.handleDockerReport)
+	admin("POST /api/devices/{id}/docker/prune", s.handleDockerPrune)
 	admin("PUT /api/settings/sso", s.handleSetSSO)
 	admin("GET /api/backup-oauth", s.handleGetBackupOAuth)
 	admin("PUT /api/backup-oauth", s.handleSetBackupOAuth)
 	admin("POST /api/backup-oauth/{provider}/start", s.handleBackupOAuthStart)
 	admin("PUT /api/settings/https", s.handleSetHTTPS)
+	admin("POST /api/settings/https/test", s.handleTestHTTPS)
+	admin("POST /api/settings/https/publish-port", s.handlePublishHTTPSPort)
 	admin("GET /api/server-backups", s.handleListServerBackups)
 	admin("POST /api/server-backups", s.handleCreateServerBackup)
 	admin("PUT /api/server-backups/destinations", s.handleSetBackupDests)
@@ -428,6 +483,8 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/server-backups/{name}/download", s.handleDownloadServerBackup)
 	admin("DELETE /api/server-backups/{name}", s.handleDeleteServerBackup)
 	admin("POST /api/server-backups/{name}/restore", s.handleRestoreServerBackup)
+	admin("POST /api/server-backups/{name}/sync", s.handleSyncServerBackup)
+	admin("POST /api/server-backups/{name}/verify", s.handleVerifyServerBackup)
 	admin("PUT /api/settings/backup-password", s.handleSetBackupPassword)
 	admin("POST /api/settings/join-token/rotate", s.handleRotateJoinToken)
 
@@ -576,6 +633,9 @@ func (s *Server) agentChecksums() string {
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	// The server sets no overall read timeout (uploads and streams are long), so a JSON body
+	// gets its own: a client that stalls mid-body must not hold the connection open.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Minute))
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return false

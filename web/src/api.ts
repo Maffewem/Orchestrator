@@ -23,6 +23,10 @@ export interface HostInfo {
   docker?: DockerInfo;
   in_container?: boolean;
   capabilities?: string[];
+  /** A Compute Blade's supply, from GPIO23 (only while its LED profile is "blade"). */
+  power?: { source: "poe-plus" | "5v"; max_watts: number };
+  /** Whether Identify can flash an LED on this device; absent from agents that predate it. */
+  identify?: { available: boolean; method?: string; reason?: string };
   /** Each address with its interface, subnet, gateway and whether it is on Wi-Fi. */
   network?: NetAddr[];
 }
@@ -81,6 +85,45 @@ export interface Metrics {
   uptime_seconds: number;
   temp_c?: number;
   sensors?: { name: string; c: number }[];
+  iowait_percent?: number;
+  swap_used?: number;
+  swap_total?: number;
+  oom_kills?: number;
+  clock_mhz?: number;
+  max_clock_mhz?: number;
+  disks?: DiskIO[];
+  nets?: NetIO[];
+  power?: PowerInfo;
+}
+
+export interface DiskIO {
+  name: string;
+  read_bps: number;
+  write_bps: number;
+  read_iops: number;
+  write_iops: number;
+  busy: number;
+}
+
+export interface NetIO {
+  name: string;
+  rx_bps: number;
+  tx_bps: number;
+  errors?: number;
+  wireless?: boolean;
+  signal_dbm?: number;
+}
+
+export interface PowerInfo {
+  raw: number;
+  under_voltage?: boolean;
+  freq_capped?: boolean;
+  throttled?: boolean;
+  temp_limit?: boolean;
+  since_under_voltage?: boolean;
+  since_freq_capped?: boolean;
+  since_throttled?: boolean;
+  since_temp_limit?: boolean;
 }
 
 export interface Port {
@@ -104,6 +147,8 @@ export interface Container {
   volumes?: string[];
   /** Docker networks the container is on, with its address and MAC (a macvlan one is a dedicated address). */
   networks?: { name: string; ip?: string; mac?: string }[];
+  /** Docker has restarted it repeatedly in the last few minutes, even if it is running right now. */
+  unstable?: boolean;
 }
 
 export interface DiskVolume {
@@ -126,6 +171,8 @@ export interface Disk {
   transport?: string;
   removable?: boolean;
   rotational?: boolean;
+  /** "emmc" or "sd" for MMC-bus devices; absent when unknown. */
+  medium?: "emmc" | "sd";
   volume: DiskVolume;
   partitions?: DiskVolume[];
   protected?: string;
@@ -139,9 +186,41 @@ export interface DiskShare {
   used_bytes?: number;
   persistent?: boolean;
 }
+export interface DockerGCPolicy {
+  keep: number;
+  max_gb: number;
+  mode: "off" | "daily" | "weekly";
+  time: string;
+  weekday: number;
+  tz: string;
+  dangling: boolean;
+  build_cache: boolean;
+  cache_days: number;
+  next_run?: string;
+}
+export interface DockerImageVersion { tag: string; id: string; size: number; created: number; in_use: boolean; removable: boolean }
+export interface DockerImageGroup { repo: string; worker: string; orphaned: boolean; versions: DockerImageVersion[] }
+export interface DockerStorage {
+  root_dir: string;
+  keep: number;
+  images: number;
+  images_size: number;
+  layers_size: number;
+  dangling: number;
+  dangling_size: number;
+  unused: number;
+  unused_size: number;
+  workers: DockerImageGroup[];
+  build_cache: number;
+  build_cache_reclaimable: number;
+  reclaimable: number;
+}
+
 export interface DiskReport {
   disks: Disk[];
   shares: DiskShare[];
+  /** Device model such as "Raspberry Pi Compute Module 5", when the system reports one. */
+  board?: string;
 }
 
 export type Health = "ok" | "warning" | "critical";
@@ -160,6 +239,30 @@ export interface ThermalStatus {
   fan?: FanInfo; policy_rev: number; mode?: string; target: number; failsafe?: string; protecting: boolean; stopped?: string[];
 }
 export interface ThermalView { policy: ThermalPolicy; saved: boolean; supported: boolean; status?: ThermalStatus; warn_c: number; crit_c: number; min_pct: number }
+/** A failing container, explained: why it failed, the numbers behind it and what to do about it. */
+export interface ContainerIssue {
+  name: string;
+  id: string;
+  kind: "oom" | "killed" | "loop" | "dead";
+  message: string;
+  cause: string;
+  tips?: string[];
+  project_id?: string;
+  project_name?: string;
+  mem_limit?: number;
+  mem_used?: number;
+  host_mem_total?: number;
+  host_mem_used?: number;
+  swap_total?: number;
+  swap_used?: number;
+  /** A memory limit (MiB) worth trying in the project settings. */
+  suggest_mb?: number;
+  /** Which setting the suggestion is, its current value and why this number. */
+  suggest_why?: string;
+  acked?: boolean;
+  acked_by?: string;
+  restarts?: number;
+}
 
 export interface Device {
   id: string;
@@ -173,6 +276,7 @@ export interface Device {
   status: "online" | "offline";
   health: Health;
   issues: string[];
+  container_issues?: ContainerIssue[];
   /** A change to the device's network, shown until acknowledged. */
   network_notice?: { message: string; at: string };
   proxy: "running" | "stopped" | "none" | "agent_too_old";
@@ -180,6 +284,70 @@ export interface Device {
   maintenance_note?: string;
   maintenance_until?: string;
   agent_link: "https" | "http" | "unknown";
+  /** Set while the device flashes its LEDs (RFC 3339). */
+  identifying_until?: string;
+  /** A shutdown or restart that was asked for and has not finished. */
+  power?: { mode: "shutdown" | "restart"; by: string; at: string; exit_maintenance?: boolean };
+  /** Only on the single-device endpoint: what taking the device down affects. */
+  power_impact?: { hosts_server: boolean; running_workers: number; failover_workers: number; cluster_enabled: boolean; ha_paired: boolean };
+}
+
+export interface LED {
+  name: string;
+  role: "activity" | "power" | "status" | "other";
+  brightness: number;
+  max: number;
+  trigger?: string;
+  state?: "" | "ok" | "warn" | "crit" | "identify";
+}
+export type LEDMetric = "temp" | "memory" | "cpu" | "disk";
+export interface LEDRule {
+  metric: LEDMetric;
+  led: string;
+  warn: number;
+  crit: number;
+}
+export interface LEDConfig {
+  profile: "pi" | "blade";
+  enabled: boolean;
+  /** Keep every LED of the profile off. */
+  stealth?: boolean;
+  rules?: LEDRule[];
+}
+export interface LEDStatus {
+  profile: string;
+  supported: boolean;
+  note?: string;
+  leds: LED[];
+  config: LEDConfig;
+  values?: Partial<Record<LEDMetric, number>>;
+}
+
+export interface SSHSettings {
+  password_auth: boolean;
+  pubkey_auth: boolean;
+  root_login: "yes" | "no" | "prohibit-password" | "forced-commands-only";
+}
+export interface SSHKey {
+  user: string;
+  type: string;
+  fingerprint: string;
+  comment?: string;
+}
+export interface SSHStatus {
+  installed: boolean;
+  running: boolean;
+  service?: string;
+  effective: SSHSettings;
+  managed: boolean;
+  users?: { name: string; uid: number; home: string }[];
+  keys?: SSHKey[];
+  pending?: { revert_at: string };
+  error?: string;
+}
+export interface SSHCheck {
+  warnings: { level: "lockout" | "note"; message: string }[];
+  lockout: boolean;
 }
 
 export interface FleetContainer extends Container {
@@ -314,6 +482,10 @@ export interface Runtime {
   env: string[];
   command?: string[];
   restart: string;
+  /** Restart cap for the "on-failure" policy; 0 or absent is unlimited. */
+  max_retries?: number;
+  /** Hard memory limit in MiB; 0 or absent is none. */
+  memory_mb?: number;
   volumes?: string[];
   labels?: Record<string, string>;
   network?: string;
@@ -509,6 +681,18 @@ export interface Overview {
   recent_events: Event[];
 }
 
+/** How far back a device graph looks. 1h is live (every heartbeat); longer ranges are stored averages. */
+export type DeviceRange = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
+
+export interface DeviceMetricsSettings {
+  retention_days: number;
+  choices: number[];
+  rows: number;
+  bytes: number;
+  /** Estimated bytes per device at each choice. */
+  per_device_bytes: number[];
+}
+
 export interface MetricSample {
   time: string;
   cpu: number;
@@ -516,6 +700,16 @@ export interface MetricSample {
   disk: number;
   load1: number;
   temp: number;
+  iowait?: number;
+  swap?: number;
+  swap_used?: number;
+  oom?: number;
+  clock?: number;
+  max_clock?: number;
+  power?: number;
+  has_power?: boolean;
+  disks?: DiskIO[];
+  nets?: NetIO[];
 }
 
 export interface Alert {
@@ -630,6 +824,7 @@ export interface Settings {
   sso: SSOView;
   https: HTTPSView;
   temperature: { warn_c: number; crit_c: number };
+  docker_gc: DockerGCPolicy;
   security: { session_hours: number; min_password: number; force_https: boolean; require_https_agents: boolean };
   join_token: string;
   heartbeat_interval_seconds: number;
@@ -942,12 +1137,32 @@ export interface ServerBackupPolicy {
   weekday: number;
   tz: string;
   keep: number;
+  /** Destination ids to copy to; empty means every enabled destination. */
+  destinations?: string[];
+}
+export interface BackupCopy {
+  dest_id: string;
+  dest: string;
+  kind: string;
+  status: "ok" | "failed" | "pending" | "missing";
+  verified: boolean;
+  size?: number;
+  at?: string;
+  verified_at?: string;
+  error?: string;
+  note?: string;
 }
 export interface ServerBackup {
   name: string;
   size: number;
   encrypted: boolean;
   created_at: string;
+  /** False when the file is gone from this server but copies remain on destinations. */
+  local: boolean;
+  sha256?: string;
+  wanted: number;
+  mirrored: number;
+  copies?: BackupCopy[];
 }
 export interface SSOConfig {
   github: { enabled: boolean; client_id: string; client_secret?: string; orgs: string[]; default_role: string };
@@ -967,6 +1182,36 @@ export interface HTTPSView {
   subject?: string;
   expires?: string;
   challenge?: "dns";
+  issuer?: string;
+  sans?: string[];
+  self_signed?: boolean;
+  not_before?: string;
+  container_port?: string;
+  port_known: boolean;
+  published_host?: string;
+  can_publish: boolean;
+  publish_note?: string;
+  hsts_blocked?: string;
+  expiry?: { level: "ok" | "warning" | "critical"; days: number; message?: string };
+}
+
+export interface HTTPSTest {
+  listening: boolean;
+  handshake: boolean;
+  error?: string;
+  subject?: string;
+  issuer?: string;
+  sans?: string[];
+  self_signed: boolean;
+  expires?: string;
+  expired: boolean;
+  tested_name: string;
+  name_matches: boolean;
+  trusted: boolean;
+  trust_error?: string;
+  port_published: boolean;
+  port_known: boolean;
+  advice: string[];
 }
 
 export interface BackupDest {
@@ -985,6 +1230,8 @@ export interface BackupDest {
   device_id?: string;
   rclone_conf?: string;
   remote?: string;
+  /** Backups kept on this destination; 0 or unset follows the schedule. */
+  keep?: number;
   last_at?: string;
   last_size?: number;
   last_error?: string;
@@ -1171,6 +1418,40 @@ export interface HAView {
   can_restart: boolean;
 }
 
+export interface GoldImage {
+  id: string;
+  name: string;
+  arch?: string;
+  notes?: string;
+  format: "raw" | "gz" | "xz" | "zst";
+  size: number;
+  sha256: string;
+  created_by?: string;
+  created_at: string;
+}
+
+export interface EnrolToken {
+  id: string;
+  label: string;
+  created_at: string;
+  created_by?: string;
+  expires_at: string;
+  max_uses: number;
+  uses: number;
+  status: "active" | "expired" | "used up" | "revoked";
+  devices?: string[];
+  /** Only in the response that creates the token. */
+  token?: string;
+}
+
+export interface BootInfo {
+  supported: boolean;
+  reason?: string;
+  model?: string;
+  order?: string;
+  config?: string;
+}
+
 export const api = {
   serverHA: () => request<HAView>("GET", "/api/server-ha"),
   haPair: () => request<HAView>("POST", "/api/server-ha/pair"),
@@ -1201,11 +1482,15 @@ export const api = {
   ssoExchange: (code: string) => request<LoginResult>("POST", "/api/auth/sso/exchange", { code }, null),
   setSSO: (c: SSOConfig) => request<SSOView>("PUT", "/api/settings/sso", c),
   setHTTPS: (b: { mode: string; host: string; addr: string; hsts: boolean; cert_pem?: string; key_pem?: string }) => request<HTTPSView>("PUT", "/api/settings/https", b),
+  testHTTPS: () => request<HTTPSTest>("POST", "/api/settings/https/test"),
+  publishHTTPSPort: () => request<{ status: string; port: string }>("POST", "/api/settings/https/publish-port"),
   serverBackups: () => request<ServerBackups>("GET", "/api/server-backups"),
   createServerBackup: () => request<ServerBackup>("POST", "/api/server-backups"),
   setServerBackupPolicy: (p: ServerBackupPolicy) => request<ServerBackups>("PUT", "/api/server-backups/policy", p),
   deleteServerBackup: (name: string) => request<void>("DELETE", `/api/server-backups/${encodeURIComponent(name)}`),
-  restoreServerBackup: (name: string) => request<void>("POST", `/api/server-backups/${encodeURIComponent(name)}/restore`),
+  restoreServerBackup: (name: string, from?: string) => request<void>("POST", `/api/server-backups/${encodeURIComponent(name)}/restore${from ? `?from=${encodeURIComponent(from)}` : ""}`),
+  syncServerBackup: (name: string, destId?: string) => request<void>("POST", `/api/server-backups/${encodeURIComponent(name)}/sync`, destId ? { dest_id: destId } : undefined),
+  verifyServerBackup: (name: string) => request<void>("POST", `/api/server-backups/${encodeURIComponent(name)}/verify`),
   downloadServerBackup,
   restoreServerUpload,
   backupPolicy: (deviceId: string, name: string) =>
@@ -1243,7 +1528,9 @@ export const api = {
   alerts: () => request<Alert[]>("GET", "/api/alerts"),
   devices: () => request<Device[]>("GET", "/api/devices"),
   device: (id: string) => request<Device>("GET", `/api/devices/${id}`),
-  deviceMetrics: (id: string) => request<MetricSample[]>("GET", `/api/devices/${id}/metrics`),
+  deviceMetrics: (id: string, range: DeviceRange = "1h") => request<MetricSample[]>("GET", `/api/devices/${id}/metrics${range === "1h" ? "" : `?range=${range}`}`),
+  deviceMetricsSettings: () => request<DeviceMetricsSettings>("GET", "/api/settings/device-metrics"),
+  setDeviceMetricsSettings: (retention_days: number) => request<DeviceMetricsSettings>("PUT", "/api/settings/device-metrics", { retention_days }),
   workerMetrics: (deviceId: string, name: string, range: MetricsRange) =>
     request<WorkerMetrics>("GET", `/api/devices/${deviceId}/workers/${encodeURIComponent(name)}/metrics?range=${range}`),
   workerMetricPrefs: (deviceId: string, name: string) =>
@@ -1255,6 +1542,8 @@ export const api = {
   setProjectMetricPrefs: (id: string, p: MetricPrefs) => request<MetricPrefsView>("PUT", `/api/projects/${id}/metrics/prefs`, p),
   updateDevice: (id: string, patch: { name?: string; labels?: string[]; maintenance?: boolean; maintenance_note?: string; maintenance_hours?: number }) =>
     request<Device>("PATCH", `/api/devices/${id}`, patch),
+  ackContainerIssue: (id: string, container: string, undo = false) =>
+    request<Device>("POST", `/api/devices/${id}/container-alerts/ack`, { container, undo }),
   ackNetworkNotice: (id: string) => request<Device>("POST", `/api/devices/${id}/network-notice/ack`),
   tunnel: (id: string) => request<TunnelView>("GET", `/api/devices/${id}/tunnel`),
   setTunnel: (id: string, token: string) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel`, { token }),
@@ -1275,6 +1564,27 @@ export const api = {
   disks: (deviceId: string) => request<DiskReport>("GET", `/api/devices/${deviceId}/disks`),
   diskAction: (deviceId: string, action: "format" | "partition" | "mount" | "unmount" | "share", args: Record<string, string>) =>
     request<Command>("POST", `/api/devices/${deviceId}/disks/${action}`, args),
+  dockerStorage: (deviceId: string) => request<DockerStorage>("GET", `/api/devices/${deviceId}/docker`),
+  dockerPrune: (deviceId: string, body: { trim: boolean; dangling: boolean; unused: boolean; build_cache: boolean; cache_days: number }) =>
+    request<Command>("POST", `/api/devices/${deviceId}/docker/prune`, { ...body, confirm: "prune" }),
+  setDockerGC: (b: Omit<DockerGCPolicy, "next_run">) => request<DockerGCPolicy>("PUT", "/api/settings/docker-gc", b),
+  enrolTokens: () => request<EnrolToken[]>("GET", "/api/enrol-tokens"),
+  createEnrolToken: (body: { label: string; ttl_hours: number; max_uses: number }) => request<EnrolToken>("POST", "/api/enrol-tokens", body),
+  revokeEnrolToken: (id: string) => request<void>("DELETE", `/api/enrol-tokens/${id}`),
+  images: () => request<GoldImage[]>("GET", "/api/images"),
+  uploadImage: async (file: File, meta: { name: string; arch: string; notes: string }) => {
+    const q = new URLSearchParams(meta);
+    const res = await fetch(`/api/images?${q}`, { method: "POST", headers: { Authorization: `Bearer ${getToken() ?? ""}` }, body: file });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).error ?? res.statusText);
+    return (await res.json()) as GoldImage;
+  },
+  deleteImage: (id: string) => request<void>("DELETE", `/api/images/${id}`),
+  flashImage: (deviceId: string, body: { image: string; device: string; confirm: string; enrol: boolean; name?: string }) =>
+    request<Command>("POST", `/api/devices/${deviceId}/images/flash`, body),
+  bootInfo: (deviceId: string) => request<BootInfo>("GET", `/api/devices/${deviceId}/boot`),
+  setBootOrder: (deviceId: string, order: string, confirm: string) => request<Command>("POST", `/api/devices/${deviceId}/boot`, { order, confirm }),
+  powerDevice: (deviceId: string, mode: "shutdown" | "restart", confirm: string, exitMaintenance: boolean) =>
+    request<Command>("POST", `/api/devices/${deviceId}/power`, { mode, confirm, exit_maintenance: exitMaintenance }),
   getCommand: (id: string) => request<Command>("GET", `/api/commands/${id}`),
   events: (device?: string, limit = 100) =>
     request<Event[]>("GET", `/api/events?limit=${limit}${device ? `&device=${device}` : ""}`),
@@ -1312,8 +1622,21 @@ export const api = {
   setPreviewSettings: (id: string, s: { enabled: boolean; max: number }) =>
     request<PreviewsView>("PUT", `/api/projects/${id}/previews/settings`, s),
   deletePreview: (id: string, pid: string) => request<void>("DELETE", `/api/projects/${id}/previews/${pid}`),
-  openStream: (deviceId: string, s: { kind: "logs" | "shell"; container: string; tail?: number; cols?: number; rows?: number }) =>
+  openStream: (deviceId: string, s: { kind: "logs" | "shell" | "console"; container?: string; tail?: number; cols?: number; rows?: number }) =>
     request<{ id: string }>("POST", `/api/devices/${deviceId}/streams`, s),
+  leds: (id: string) => request<LEDStatus>("GET", `/api/devices/${id}/leds`),
+  /** Flash the device's LEDs. 0 seconds means until switched off (the agent still stops it after half an hour). */
+  identifyDevice: (id: string, seconds = 0) => request<{ until: string }>("POST", `/api/devices/${id}/leds/identify`, { seconds }),
+  stopIdentify: (id: string) => request<{ ok: boolean }>("POST", `/api/devices/${id}/leds/identify`, { stop: true }),
+  setLEDConfig: (id: string, cfg: LEDConfig) => request<LEDStatus>("PUT", `/api/devices/${id}/leds/config`, cfg),
+  sshStatus: (id: string) => request<SSHStatus>("GET", `/api/devices/${id}/ssh`),
+  sshCheck: (id: string, s: SSHSettings) => request<SSHCheck>("POST", `/api/devices/${id}/ssh/check`, s),
+  sshSet: (id: string, s: SSHSettings & { confirm?: string; trial_seconds?: number }) =>
+    request<{ result: string }>("PUT", `/api/devices/${id}/ssh/config`, s),
+  sshConfirm: (id: string, revert: boolean) => request<{ result: string }>("POST", `/api/devices/${id}/ssh/confirm`, { revert }),
+  sshAddKey: (id: string, user: string, key: string) => request<{ fingerprint: string }>("POST", `/api/devices/${id}/ssh/keys`, { user, key }),
+  sshRemoveKey: (id: string, user: string, fingerprint: string, confirm?: string) =>
+    request<{ ok: boolean }>("POST", `/api/devices/${id}/ssh/keys/remove`, { user, fingerprint, confirm }),
   streamOutput: (id: string, from: number, signal: AbortSignal) =>
     fetchStreamOutput(id, from, signal),
   streamInput: (id: string, input: { data?: string; cols?: number; rows?: number }) =>

@@ -409,6 +409,9 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		s.event(r.Context(), d.ID, level, c.Action, fmt.Sprintf("%s: set boot order to %s %s on %s", c.Args["by"], c.Args["order"], state, d.Name))
 	case api.ActionDevicePower:
 		s.powerResult(r.Context(), d, c, res)
+	case api.ActionLEDList, api.ActionLEDIdentify, api.ActionLEDConfig, api.ActionSSHStatus, api.ActionSSHCheck, api.ActionSSHConfig, api.ActionSSHConfirm, api.ActionSSHKey:
+		// The Hardware tab shows the outcome (and the reason, when a device cannot do it) where it was
+		// asked; the API handlers audit the changes that happened. Not an alert on top of that.
 	case api.ActionRemove:
 		if !res.OK {
 			s.event(r.Context(), d.ID, "error", "container.remove", fmt.Sprintf("Removing %s failed: %s", c.Target, res.Error))

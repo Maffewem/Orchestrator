@@ -246,7 +246,7 @@ function LockoutModal({ d, warnings, onCancel, onConfirm, verb }: { d: Device; w
           ))}
         </ul>
         <p className="text-sm text-neutral-600">The console in the dashboard keeps working whatever happens to SSH, and a change stays on trial for two minutes and reverts by itself unless you confirm it.</p>
-        <Field label={`Type ${d.name} to continue`}>
+        <Field label={`Type ${d.name} to continue`} hint="Case sensitive: type the name exactly as shown.">
           <input className={inputClass} value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
         </Field>
         {error && <ErrorNote>{error}</ErrorNote>}

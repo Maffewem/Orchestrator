@@ -47,7 +47,7 @@ function BladeInstall({ d, onDone, installed, latest }: { d: Device; onDone: () 
         <Modal title="Install the Compute Blade agent" onClose={() => !busy && setOpen(false)}>
           <div className="space-y-4 text-sm">
             <p>
-              {d.name} will download the latest <code>bladectl</code> Debian package (it includes the agent; a separate agent package is added if the release has one) from the compute-blade-community GitHub release, check their SHA-256 against GitHub's, install them as root and start the <code>compute-blade-agent</code> service. This needs a Debian-based system (such as Raspberry Pi OS) running the Orchestrator agent directly, not in a container.
+              {d.name} will download the latest <code>compute-blade-agent</code> Debian package (it includes <code>bladectl</code>) from the compute-blade-community GitHub release, check its SHA-256 against GitHub's, install it as root and start the <code>compute-blade-agent</code> service. This needs a Debian-based system (such as Raspberry Pi OS) running the Orchestrator agent directly, not in a container.
             </p>
             <Field label={`Type ${d.name} to confirm`}>
               <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />

@@ -201,3 +201,14 @@ func TestEMMCHardwarePartitionsAreLocked(t *testing.T) {
 		t.Error("a blank SD card stays free")
 	}
 }
+
+func TestBuildDisksKeepsEmptyCardReader(t *testing.T) {
+	nodes := []lsblkNode{
+		{Name: "sda", Path: "/dev/sda", Type: "disk", RM: true},
+		{Name: "sdb", Path: "/dev/sdb", Type: "disk"},
+	}
+	got := buildDisks(nodes, nil, nil, func(string) int64 { return 0 })
+	if len(got) != 1 || got[0].Path != "/dev/sda" || !got[0].Empty || got[0].Protected == "" {
+		t.Fatalf("want only the empty removable reader, got %+v", got)
+	}
+}

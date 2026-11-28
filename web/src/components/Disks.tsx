@@ -29,6 +29,26 @@ export default function Disks({ d }: { d: Device }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const rep = list.data;
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Rescans the device and says what changed, so a press is never silent.
+  const refresh = async () => {
+    const before = new Set((rep?.disks ?? []).map((x) => x.path));
+    setRefreshing(true);
+    try {
+      const fresh = await api.disks(d.id);
+      list.setData(fresh);
+      const added = fresh.disks.filter((x) => !before.has(x.path)).map((x) => x.path);
+      const gone = [...before].filter((p) => !fresh.disks.some((x) => x.path === p));
+      if (added.length) notify(`Found ${added.join(", ")}`, "success");
+      else if (gone.length) notify(`${gone.join(", ")} no longer present`, "success");
+      else notify(`No new disks found (${fresh.disks.length} listed). If a card is plugged in and still missing, the device's kernel is not seeing it.`, "success");
+    } catch (e) {
+      notify(`Refresh failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const unmount = async (mountpoint: string) => {
     const ok = await confirmDialog({
@@ -57,7 +77,7 @@ export default function Disks({ d }: { d: Device }) {
           subtitle={`Live from ${d.name}${rep?.board ? ` (${rep.board})` : ""}. Format, partition and unmount are admin-only, need the device path typed back, and are written to Activity.`}
           action={
             <div className="flex flex-wrap gap-2">
-              <Button icon={<RefreshCw className="size-4" />} onClick={list.reload}>
+              <Button icon={<RefreshCw className="size-4" />} loading={refreshing} onClick={refresh}>
                 Refresh
               </Button>
               <Button icon={<Network className="size-4" />} onClick={() => setDialog({ kind: "share" })}>
@@ -121,7 +141,7 @@ function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: strin
           <div className="min-w-0">
             <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
               <span className="font-mono">{disk.path}</span>
-              {disk.system ? <Badge tone="bad">System disk</Badge> : disk.protected ? <Badge tone="warn">In use</Badge> : <Badge tone="ok">Free</Badge>}
+              {disk.empty ? <Badge tone="warn">No media</Badge> : disk.system ? <Badge tone="bad">System disk</Badge> : disk.protected ? <Badge tone="warn">In use</Badge> : <Badge tone="ok">Free</Badge>}
             </h3>
             <p className="mt-0.5 truncate text-xs text-neutral-500">{meta.join(" · ")}</p>
           </div>

@@ -171,6 +171,8 @@ export interface Disk {
   transport?: string;
   removable?: boolean;
   rotational?: boolean;
+  /** A removable reader with no card in it. */
+  empty?: boolean;
   /** "emmc" or "sd" for MMC-bus devices; absent when unknown. */
   medium?: "emmc" | "sd";
   volume: DiskVolume;

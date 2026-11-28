@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -617,25 +618,84 @@ func TestLEDProfilesAndConfigured(t *testing.T) {
 	}
 }
 
-func TestBladeCM4TypeCanBeChosen(t *testing.T) {
+func TestBladeCM4TypeCanBeChosenAndSaved(t *testing.T) {
 	c := newLEDCtl(t.TempDir(), t.TempDir(), nil)
 	if err := c.setConfig(api.LEDConfig{Profile: api.LEDProfileBladeCM4}); err != nil {
-		t.Fatalf("the CM4 blade type must be selectable: %v", err)
+		t.Fatalf("the CM4 blade type must be selectable and saveable: %v", err)
 	}
 	st := c.list()
-	if st.Profile != api.LEDProfileBladeCM4 || st.Supported {
-		t.Fatalf("profile %q supported %v", st.Profile, st.Supported)
+	if st.Profile != api.LEDProfileBladeCM4 {
+		t.Fatalf("profile %q", st.Profile)
 	}
 	var found bool
 	for _, p := range st.Profiles {
 		if p.ID == api.LEDProfileBladeCM4 {
 			found = true
-			if !p.Available || !strings.Contains(p.Reason, "not supported") {
+			// Always available: the dashboard must never block saving it.
+			if !p.Available {
 				t.Fatalf("CM4 blade profile info: %+v", p)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("the CM4 blade type is not listed")
+	}
+}
+
+type fakeBladectl struct {
+	calls []string
+	fail  map[string]bool
+}
+
+func (f *fakeBladectl) run(_ string, args ...string) (string, error) {
+	line := strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	if f.fail[line] {
+		return "unknown flag", errors.New("exit status 1")
+	}
+	return "", nil
+}
+
+func TestBladectlLEDsIdentifyAndLightsOff(t *testing.T) {
+	f := &fakeBladectl{fail: map[string]bool{"set stealth --enable": true, "set stealth --disable": true}}
+	d := &bladectlLEDs{lookup: func() string { return "/usr/bin/bladectl" }, run: f.run}
+	leds, note, _ := d.List()
+	if note != "" || len(leds) != 1 || leds[0].Name != bladeCM4LEDName {
+		t.Fatalf("list: %v %q", leds, note)
+	}
+	if err := d.Set(bladeCM4LEDName, "identify"); err != nil {
+		t.Fatal(err)
+	}
+	// Lights off falls back to the other flag spelling when the first is refused.
+	if err := d.Set(bladeCM4LEDName, "stealth"); err != nil {
+		t.Fatalf("lights off: %v", err)
+	}
+	if !d.stealth || f.calls[len(f.calls)-1] != "set stealth on" {
+		t.Fatalf("calls %v", f.calls)
+	}
+	// Identify while lights are off switches them back on for the duration, then restore puts it back.
+	f.calls = nil
+	d.Set(bladeCM4LEDName, "identify")
+	if f.calls[len(f.calls)-1] != "set identify" || d.stealth {
+		t.Fatalf("identify during lights off: %v", f.calls)
+	}
+	if err := d.Set(bladeCM4LEDName, "slow"); err == nil {
+		t.Fatal("warning blinks are not available on a CM4 blade")
+	}
+	// Without bladectl the list says how to get it.
+	none := &bladectlLEDs{lookup: func() string { return "" }, run: f.run}
+	if _, note, _ := none.List(); !strings.Contains(note, "Thermal tab") {
+		t.Fatalf("note: %q", note)
+	}
+}
+
+func TestBladeProfileMovesToCM4WithoutPIO(t *testing.T) {
+	if _, err := os.Stat(bladePIODev); err == nil {
+		t.Skip("this machine has /dev/pio0")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "leds.json"), []byte(`{"profile":"blade","enabled":true}`), 0o600)
+	if st := newLEDCtl(dir, t.TempDir(), nil).list(); st.Profile != api.LEDProfileBladeCM4 {
+		t.Fatalf("a blade profile on a device without /dev/pio0 should become the CM4 blade type, got %q", st.Profile)
 	}
 }

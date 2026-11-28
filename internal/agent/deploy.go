@@ -122,6 +122,10 @@ func (a *Agent) deploy(ctx context.Context, deploymentID string, spec api.Deploy
 		return err
 	}
 
+	if err := a.docker.ensureNetwork(ctx, spec.Network, func(m string) { st.logf("%s", m) }); err != nil {
+		return err
+	}
+
 	reuse := spec.Build != nil && spec.Reuse && a.docker.hasImage(ctx, spec.Image)
 	switch {
 	case api.IsNode(spec) && reuse:

@@ -252,6 +252,16 @@ function progressBadge(p: AgentProgress) {
   );
 }
 
+function agentStatus(a: UpdateStatus["agents"][number]) {
+  if (a.progress && a.progress.state === "failed") return <Badge tone="bad">Failed</Badge>;
+  if (a.progress && a.progress.state !== "done") return <Badge tone="warn">{a.progress.state === "queued" ? "Queued" : a.progress.state === "downloading" ? "Downloading" : "Restarting"}</Badge>;
+  if (a.progress) return <Badge tone="ok">Updated</Badge>;
+  if (a.in_container) return <Badge>Container</Badge>;
+  if (!a.can_update) return <Badge tone="warn">Too old</Badge>;
+  if (!a.online) return <Badge>Offline</Badge>;
+  return a.outdated ? <Badge tone="warn">Update available</Badge> : <Badge tone="ok">Latest</Badge>;
+}
+
 function AgentsCard({ st, reload }: { st: UpdateStatus; reload: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -263,8 +273,7 @@ function AgentsCard({ st, reload }: { st: UpdateStatus; reload: () => void }) {
     try {
       const r = await api.updateAgents(device);
       const m = r.queued ? `Update queued for ${r.queued} device(s). Progress shows below for each device.` : "Nothing to update right now.";
-      setMsg(m);
-      notify(m, "info");
+      setMsg(m); // shown inline above the list; a toast would cover the device rows on a phone
       reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -282,6 +291,32 @@ function AgentsCard({ st, reload }: { st: UpdateStatus; reload: () => void }) {
         }
       />
       {(msg || error) && <div className="px-5 pt-4">{error ? <ErrorNote>{error}</ErrorNote> : <p className="text-sm">{msg}</p>}</div>}
+      <ul className="divide-y divide-neutral-100 sm:hidden">
+        {st.agents.map((a) => {
+          const busy = a.progress && working.includes(a.progress.state);
+          const canUpdate = a.outdated && a.online && !busy && !a.in_container && a.can_update;
+          return (
+            <li key={a.device_id} className="flex items-center gap-2 px-4 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{a.name}</p>
+                <p className="truncate font-mono text-xs text-neutral-500">
+                  {a.version || "unknown"}
+                  {a.outdated && st.version && ` → ${st.version}`}
+                </p>
+                {a.progress && a.progress.state === "failed" && <p className="text-xs text-bad">{a.progress.message}</p>}
+                {busy && a.progress && <p className="truncate text-xs text-neutral-500">{a.progress.message}</p>}
+              </div>
+              <div className="shrink-0">{agentStatus(a)}</div>
+              {canUpdate && (
+                <Button size="sm" onClick={() => go(a.device_id)}>
+                  Update
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="hidden sm:block">
       <Table head={["Device", "Agent version", "Status", ""]}>
         {st.agents.map((a) => (
           <tr key={a.device_id}>
@@ -306,6 +341,7 @@ function AgentsCard({ st, reload }: { st: UpdateStatus; reload: () => void }) {
           </tr>
         ))}
       </Table>
+      </div>
     </Card>
   );
 }

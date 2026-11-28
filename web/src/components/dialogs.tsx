@@ -132,12 +132,12 @@ export function DialogHost() {
     <>
       {snapshot[0] && <ConfirmModal key={snapshot.length + snapshot[0].title} p={snapshot[0]} />}
       {/* Sits above the mobile tab bar; full width minus the gutter on phones. */}
-      <div className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:w-80 lg:bottom-4">
+      <div className="pointer-events-none fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:w-80 lg:bottom-4">
         {toastSnapshot.map((t) => (
           <div
             key={t.id}
             role={t.tone === "error" ? "alert" : "status"}
-            className="flex items-start gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg"
+            className="pointer-events-auto flex items-start gap-2 rounded-lg border border-neutral-200 bg-white p-3 text-sm shadow-lg"
           >
             {t.tone === "success" ? (
               <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" />

@@ -660,3 +660,32 @@ func answeredBy(mac string) string {
 	}
 	return " (answered by MAC address " + mac + ")"
 }
+
+// ensureNetwork makes sure the user-defined Docker network a worker is attached to exists on this
+// device. A worker adopted from, or migrated between, devices can name a network (often one a compose
+// stack created, such as "myapp_default") that only exists on the device it came from. Docker's own
+// modes (bridge, host, none, container:...) always exist. A missing network is created as a plain
+// bridge, so the worker starts, but it is on its own: other containers that shared the original
+// network are not on it.
+func (d *Docker) ensureNetwork(ctx context.Context, name string, logf func(string)) error {
+	switch {
+	case name == "" || name == "default" || name == "bridge" || name == "host" || name == "none" || strings.HasPrefix(name, "container:"):
+		return nil
+	}
+	var nets []struct{ Name string }
+	filter := fmt.Sprintf(`{"name":[%q]}`, name)
+	if err := d.call(ctx, http.MethodGet, "/networks", url.Values{"filters": {filter}}, nil, &nets); err != nil {
+		return fmt.Errorf("check Docker network %s: %w", name, err)
+	}
+	for _, n := range nets {
+		if n.Name == name {
+			return nil
+		}
+	}
+	body := map[string]any{"Name": name, "Driver": "bridge", "Labels": map[string]string{"orchestrator.managed": "1"}}
+	if err := d.call(ctx, http.MethodPost, "/networks/create", nil, body, nil); err != nil {
+		return fmt.Errorf("the Docker network %q doesn't exist on this device and couldn't be created: %w", name, err)
+	}
+	logf(fmt.Sprintf("Docker network %q didn't exist on this device, so it was created. Other containers that shared it on the old device are not attached to it.", name))
+	return nil
+}

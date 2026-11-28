@@ -257,7 +257,7 @@ function Result({ done, onClose }: { done: string; onClose: () => void }) {
 
 function Confirm({ path, value, onChange }: { path: string; value: string; onChange: (v: string) => void }) {
   return (
-    <Field label={`Type ${path} to confirm`} hint="This cannot be undone.">
+    <Field label={`Type ${path} to confirm`} hint="Case sensitive: type it exactly as shown. This cannot be undone.">
       <input className={inputClass + " font-mono"} value={value} onChange={(e) => onChange(e.target.value)} placeholder={path} autoComplete="off" spellCheck={false} />
     </Field>
   );

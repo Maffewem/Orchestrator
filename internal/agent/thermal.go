@@ -60,6 +60,8 @@ type thermalCtl struct {
 	target              int
 	events              []api.ThermalEvent
 	lastErr             string
+	detect              func() fanDriver // looks for a fan again while none is known
+	lastDetect          time.Time
 }
 
 func newThermalCtl(dir string, temp func() (float64, bool), fan fanDriver, w workloads) *thermalCtl {
@@ -139,6 +141,16 @@ func (t *thermalCtl) Tick(ctx context.Context) {
 	p := t.policy
 	c, ok := t.temp()
 	now := t.now()
+
+	// A fan can appear after the agent started (the Compute Blade agent was just installed, a
+	// driver loaded): look again every half minute while none is known.
+	if t.fan == nil && t.detect != nil && now.Sub(t.lastDetect) >= 30*time.Second {
+		t.lastDetect = now
+		if f := t.detect(); f != nil {
+			t.fan = f
+			t.event("info", "Found a fan: %s", f.Info().Name)
+		}
+	}
 
 	// Fan.
 	want := -1 // -1: leave the fan alone
@@ -662,7 +674,9 @@ func (a *Agent) hottest() (float64, bool) {
 
 // initThermal builds the controller before anything reads it; thermalLoop then runs it.
 func (a *Agent) initThermal() {
-	a.thermal = newThermalCtl(filepath.Dir(a.cfg.StatePath), a.hottest, detectFan(cmpRoot(a.cfg.HostRoot)), dockerWork{a.docker})
+	root := cmpRoot(a.cfg.HostRoot)
+	a.thermal = newThermalCtl(filepath.Dir(a.cfg.StatePath), a.hottest, detectFan(root), dockerWork{a.docker})
+	a.thermal.detect = func() fanDriver { return detectFan(root) }
 }
 
 func (a *Agent) thermalLoop(ctx context.Context) {

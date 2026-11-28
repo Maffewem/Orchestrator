@@ -112,7 +112,7 @@ func installBlade(ctx context.Context, hc *http.Client, apiURL, arch string, run
 	if out, err := run("systemctl", "enable", "--now", "compute-blade-agent.service"); err != nil {
 		return "", fmt.Errorf("installed, but the service did not start: %v: %s", err, out)
 	}
-	return fmt.Sprintf("Installed Compute Blade agent and bladectl %s and started compute-blade-agent.", rel.Tag), nil
+	return fmt.Sprintf("Installed the Compute Blade agent %s and started it. Fan controls appear on the Thermal tab within about a minute.", rel.Tag), nil
 }
 
 func getJSON(ctx context.Context, hc *http.Client, url string, v any) error {

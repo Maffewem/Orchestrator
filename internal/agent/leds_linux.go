@@ -32,6 +32,11 @@ type ledDriver interface {
 	Restore()                         // put everything back
 }
 
+// colourDriver is implemented by drivers whose LEDs can show colours and brightness.
+type colourDriver interface {
+	SetColours(api.LEDColours)
+}
+
 // ledProfiles is the hook for boards that need their own driver. A profile that is listed but has
 // no driver says so in the dashboard instead of silently doing nothing.
 var ledProfiles = map[string]func(root string) ledDriver{
@@ -217,23 +222,24 @@ func (s *sysfsLEDs) Restore() {
 
 // ledCtl owns the LED configuration and applies it.
 type ledCtl struct {
-	mu       sync.Mutex
-	path     string // where the configuration is kept
-	root     string
-	cfg      api.LEDConfig
-	drv      ledDriver
-	state    map[string]string // what the rules want per LED: ok, warn, crit; identify while flashing
-	values   map[string]float64
-	identify map[string]bool // LEDs held by an identify run
-	idStop   func()          // ends the current identify run
-	idTimer  *time.Timer     // its safety timeout
-	sample   func() map[string]float64
+	mu         sync.Mutex
+	path       string // where the configuration is kept
+	root       string
+	cfg        api.LEDConfig
+	drv        ledDriver
+	state      map[string]string // what the rules want per LED: ok, warn, crit; identify while flashing
+	values     map[string]float64
+	identify   map[string]bool // LEDs held by an identify run
+	configured bool            // a profile has been chosen (the config file exists)
+	idStop     func()          // ends the current identify run
+	idTimer    *time.Timer     // its safety timeout
+	sample     func() map[string]float64
 }
 
 func newLEDCtl(dir, root string, sample func() map[string]float64) *ledCtl {
 	c := &ledCtl{path: filepath.Join(dir, "leds.json"), root: root, sample: sample, state: map[string]string{}, identify: map[string]bool{}}
 	if b, err := os.ReadFile(c.path); err == nil {
-		json.Unmarshal(b, &c.cfg)
+		c.configured = json.Unmarshal(b, &c.cfg) == nil
 	}
 	c.useProfile()
 	return c
@@ -252,6 +258,45 @@ func (c *ledCtl) useProfile() {
 	}
 	c.drv = mk(c.root)
 	c.state = map[string]string{}
+	c.applyColours()
+}
+
+// applyColours hands the configured colours to a driver that has them.
+func (c *ledCtl) applyColours() {
+	if cd, ok := c.drv.(colourDriver); ok {
+		var col api.LEDColours
+		if c.cfg.Colours != nil {
+			col = *c.cfg.Colours
+		}
+		cd.SetColours(col)
+	}
+}
+
+func sameColours(a, b *api.LEDColours) bool {
+	var x, y api.LEDColours
+	if a != nil {
+		x = *a
+	}
+	if b != nil {
+		y = *b
+	}
+	return x == y
+}
+
+// parseHexColour reads "#rrggbb".
+func parseHexColour(s string) ([3]byte, bool) {
+	var c [3]byte
+	if len(s) != 7 || s[0] != '#' {
+		return c, false
+	}
+	for i := 0; i < 3; i++ {
+		v, err := strconv.ParseUint(s[1+2*i:3+2*i], 16, 8)
+		if err != nil {
+			return c, false
+		}
+		c[i] = byte(v)
+	}
+	return c, true
 }
 
 func validLEDConfig(cfg *api.LEDConfig) error {
@@ -260,6 +305,18 @@ func validLEDConfig(cfg *api.LEDConfig) error {
 	}
 	if ledProfiles[cfg.Profile] == nil {
 		return fmt.Errorf("unknown LED profile %q", cfg.Profile)
+	}
+	if c := cfg.Colours; c != nil {
+		for _, v := range []string{c.Normal, c.Warn, c.Crit, c.Identify} {
+			if v != "" {
+				if _, ok := parseHexColour(v); !ok {
+					return fmt.Errorf("invalid colour %q (use #rrggbb)", v)
+				}
+			}
+		}
+		if c.Brightness < 0 || c.Brightness > 100 {
+			return errors.New("brightness must be between 1 and 100 percent")
+		}
 	}
 	if len(cfg.Rules) > 32 {
 		return errors.New("too many LED rules (32 at most)")
@@ -289,6 +346,17 @@ func (c *ledCtl) list() api.LEDStatus {
 	defer c.mu.Unlock()
 	leds, note, err := c.drv.List()
 	st := api.LEDStatus{Profile: c.cfg.Profile, Supported: note == "" && err == nil, Note: note, Config: c.cfg, LEDs: leds, Values: c.values}
+	_, st.Colours = c.drv.(colourDriver)
+	st.Configured = c.configured
+	for _, id := range []string{api.LEDProfilePi, api.LEDProfileBlade} {
+		info := api.LEDProfileInfo{ID: id, Available: true}
+		if mk := ledProfiles[id]; mk != nil {
+			if _, why, _ := mk(c.root).List(); why != "" {
+				info.Available, info.Reason = false, why
+			}
+		}
+		st.Profiles = append(st.Profiles, info)
+	}
 	if err != nil {
 		st.Note = err.Error()
 	}
@@ -318,9 +386,14 @@ func (c *ledCtl) setConfig(cfg api.LEDConfig) error {
 		return err
 	}
 	profileChanged := cfg.Profile != c.cfg.Profile
+	coloursChanged := !sameColours(cfg.Colours, c.cfg.Colours)
 	c.cfg = cfg
+	c.configured = true
 	if profileChanged {
 		c.useProfile()
+	} else if coloursChanged {
+		c.applyColours()
+		c.state = map[string]string{} // show every LED again in its new colour
 	}
 	c.applyLocked()
 	return nil

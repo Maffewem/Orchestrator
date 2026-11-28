@@ -173,7 +173,7 @@ export function FlashDialog({ d, disk, onClose }: { d: Device; disk: Disk; onClo
               <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
           )}
-          <Field label={`Type ${disk.path} to confirm`} hint="This is irreversible.">
+          <Field label={`Type ${disk.path} to confirm`} hint="Case sensitive: type it exactly as shown. This is irreversible.">
             <input className={inputClass + " font-mono"} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={disk.path} autoComplete="off" spellCheck={false} />
           </Field>
           {error && <ErrorNote>{error}</ErrorNote>}
@@ -285,7 +285,7 @@ export function BootCard({ d }: { d: Device }) {
                 </select>
               )}
             </Field>
-            <Field label={`Type ${d.name} to confirm`} hint={`Sets the boot order to ${list.join(" → ")}.`}>
+            <Field label={`Type ${d.name} to confirm`} hint={`Case sensitive: type the name exactly as shown. Sets the boot order to ${list.join(" → ")}.`}>
               <input className={inputClass + " font-mono"} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={d.name} autoComplete="off" spellCheck={false} />
             </Field>
             {done && <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-ok">{done}</div>}

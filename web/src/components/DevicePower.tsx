@@ -104,7 +104,7 @@ function PowerModal({ d, mode, onClose, onDone }: { d: Device; mode: "shutdown" 
             Leave maintenance mode automatically once the device is back
           </label>
         )}
-        <Field label={`Type ${d.name} to confirm`}>
+        <Field label={`Type ${d.name} to confirm`} hint="Case sensitive: type the name exactly as shown.">
           <input className={inputClass} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoFocus autoComplete="off" />
         </Field>
         {error && <ErrorNote>{error}</ErrorNote>}

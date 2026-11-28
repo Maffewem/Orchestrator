@@ -614,6 +614,8 @@ type Disk struct {
 	Transport  string `json:"transport,omitempty"`
 	Removable  bool   `json:"removable,omitempty"`
 	Rotational bool   `json:"rotational,omitempty"`
+	// Empty is set for a removable reader (USB or SD) that has no media in it.
+	Empty bool `json:"empty,omitempty"`
 	// Medium is "emmc" or "sd" for MMC-bus devices (from the kernel), empty when unknown.
 	Medium      string   `json:"medium,omitempty"`
 	BackingFile string   `json:"backing_file,omitempty"`

@@ -740,6 +740,21 @@ function Impact({ targets, mine, dest, source }: { targets: Device[]; mine: Proj
   );
 }
 
+// MoveResult says in plain words what happened to one worker during a maintenance move.
+function MoveResult({ s, stayed }: { s: Migration | string | undefined; stayed: string }) {
+  const cls = "text-xs sm:text-right";
+  if (!s) return <span className={`${cls} text-neutral-500`}>Not moved: you chose to keep it on {stayed}. It will be unavailable while {stayed} is in maintenance.</span>;
+  if (typeof s === "string") return <span className={`${cls} text-red-600`}>Could not start the move: {s}</span>;
+  if (s.status === "failed")
+    return (
+      <span className={`${cls} text-red-600`}>
+        Not moved. {s.error}
+      </span>
+    );
+  if (s.status === "done") return <span className={`${cls} text-green-700`}>Moved successfully</span>;
+  return <span className={`${cls} text-neutral-500`}>Moving… {s.step}</span>;
+}
+
 function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => void; onDone: () => void }) {
   const projects = usePoll(api.projects, 0);
   const devices = usePoll(api.devices, 0);
@@ -834,9 +849,7 @@ function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => vo
                       {p.source.type === "compose" && <span className="ml-2 text-xs text-neutral-500">stack: redeployed, volumes not copied</span>}
                     </span>
                     {moving ? (
-                      <span className="text-xs text-neutral-500 sm:text-right">
-                        {typeof s === "string" ? s : s ? (s.status === "failed" ? `failed: ${s.error}` : s.status === "done" ? "moved" : s.step) : "not migrating"}
-                      </span>
+                      <MoveResult s={s} stayed={d.name} />
                     ) : (
                       <select className={`${inputClass} w-full`} value={dest[p.id] ?? ""} onChange={(e) => setDest({ ...dest, [p.id]: e.target.value })} aria-label={`Move ${p.name} to`}>
                         <option value="">Do not migrate</option>

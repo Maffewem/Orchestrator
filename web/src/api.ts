@@ -316,6 +316,10 @@ export interface LEDStatus {
   note?: string;
   /** The LEDs can show colours and brightness. */
   colours?: boolean;
+  /** False until a profile has been chosen for this device. */
+  configured?: boolean;
+  /** Which profiles this device can use, and why not. */
+  profiles?: { id: string; available: boolean; reason?: string }[];
   leds: LED[];
   config: LEDConfig;
   values?: Partial<Record<LEDMetric, number>>;

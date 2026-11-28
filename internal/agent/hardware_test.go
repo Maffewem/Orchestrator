@@ -591,3 +591,28 @@ func TestBladeColoursAndBrightness(t *testing.T) {
 		t.Fatal("accepted a brightness over 100")
 	}
 }
+
+func TestLEDProfilesAndConfigured(t *testing.T) {
+	root := fakeLEDs(t)
+	c := newLEDCtl(t.TempDir(), root, nil)
+	st := c.list()
+	if st.Configured {
+		t.Fatal("a device nobody has configured must say so")
+	}
+	if len(st.Profiles) != 2 || !st.Profiles[0].Available {
+		t.Fatalf("profiles: %+v", st.Profiles)
+	}
+	if _, err := os.Stat(bladePIODev); err != nil && (st.Profiles[1].Available || st.Profiles[1].Reason == "") {
+		t.Fatalf("blade without /dev/pio0 must be unavailable with a reason: %+v", st.Profiles[1])
+	}
+	if err := c.setConfig(api.LEDConfig{Profile: "pi"}); err != nil {
+		t.Fatal(err)
+	}
+	if !c.list().Configured {
+		t.Fatal("saving a profile marks the device configured")
+	}
+	// And it survives a restart.
+	if !newLEDCtl(filepath.Dir(c.path), root, nil).list().Configured {
+		t.Fatal("configured is lost across a restart")
+	}
+}

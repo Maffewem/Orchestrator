@@ -146,13 +146,17 @@ function LEDCard({ d }: { d: Device }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (status && !cfg) setCfg({ ...status.config, rules: status.config.rules ?? [] });
+    // Until a type of device has been chosen the selector starts empty, rather than guessing one.
+    if (status && !cfg) setCfg({ ...status.config, profile: status.configured === false ? ("" as LEDConfig["profile"]) : status.config.profile, rules: status.config.rules ?? [] });
   }, [status, cfg]);
   if (!hasCap(d, "led")) return <Card><CardHeader title="LEDs" /><p className="p-5 text-sm text-neutral-500">This agent is too old for LED control. Update it from the Updates page.</p></Card>;
   if (st.error && !status) return <ErrorNote>{st.error}</ErrorNote>;
   if (!status || !cfg) return <Loading />;
   const rules = cfg.rules ?? [];
+  const chosen = (cfg.profile as string) !== "";
   const blade = cfg.profile === "blade";
+  const profileInfo = (id: string) => status.profiles?.find((p) => p.id === id);
+  const unavailableReason = chosen ? profileInfo(cfg.profile)?.reason : undefined;
   const canColour = blade || (!!status.colours && cfg.profile === status.profile);
   const colours = cfg.colours ?? {};
   const setColour = (patch: Partial<NonNullable<LEDConfig["colours"]>>) => setCfg({ ...cfg, colours: { ...colours, ...patch } });
@@ -160,7 +164,7 @@ function LEDCard({ d }: { d: Device }) {
   // Only the lights that are really on the board: the kernel also lists internal triggers such as
   // "default-on" and "mmc0" as LEDs. Lights belong to the saved type of device, so after switching the
   // type they show up once it is saved.
-  const profileSaved = cfg.profile === status.profile;
+  const profileSaved = chosen && cfg.profile === status.profile && status.configured !== false;
   const shown = profileSaved ? status.leds.filter((l) => l.role !== "other") : [];
   const ledNames = shown.map((l) => l.name);
   const addRule = () => {
@@ -187,11 +191,12 @@ function LEDCard({ d }: { d: Device }) {
     <Card>
       <CardHeader title="LEDs" subtitle="Choose which lights this device has, and turn a high temperature, CPU, memory or disk reading into a visible warning." />
       <div className="space-y-6 p-5">
-        {!status.supported && status.note && <ErrorNote>{status.note}</ErrorNote>}
 
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">1. The lights on this device</h3>
-          {!profileSaved ? (
+          {!chosen ? (
+            <p className="text-sm text-neutral-500">Choose a type of device below to see its lights.</p>
+          ) : !profileSaved ? (
             <p className="text-sm text-neutral-500">Save to list the lights of the type of device you chose.</p>
           ) : shown.length === 0 ? (
             <p className="text-sm text-neutral-500">No lights found for this type of device.</p>
@@ -210,17 +215,23 @@ function LEDCard({ d }: { d: Device }) {
           )}
           <Field label="Type of device" hint="Raspberry Pi: the green activity and red power lights. Compute Blade: the two coloured lights on the blade (a Pi 5 or CM5 is needed).">
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
-              <option value="pi">Raspberry Pi (activity and power lights)</option>
-              <option value="blade">Compute Blade lights (CM5, experimental)</option>
+              {!chosen && <option value="">Choose a type of device…</option>}
+              <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi (activity and power lights){profileInfo("pi")?.available === false ? " – not available on this device" : ""}</option>
+              <option value="blade" disabled={profileInfo("blade")?.available === false && cfg.profile !== "blade"}>
+                Compute Blade lights (CM5, experimental){profileInfo("blade")?.available === false ? " – not available on this device" : ""}
+              </option>
             </select>
           </Field>
-          {blade && (
+          {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}
+          {blade && !unavailableReason && (
             <p className="rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600">
               Experimental. The blade's two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. CM4 blades are not supported yet.
             </p>
           )}
         </section>
 
+        {chosen && (
+          <>
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-4">
             <span className="text-sm">
@@ -289,8 +300,11 @@ function LEDCard({ d }: { d: Device }) {
           <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
         </section>
 
+          </>
+        )}
+
         {error && <ErrorNote>{error}</ErrorNote>}
-        <div><Button variant="primary" loading={saving} onClick={save}>Save</Button></div>
+        <div><Button variant="primary" loading={saving} disabled={!chosen || !!unavailableReason} onClick={save}>Save</Button></div>
       </div>
     </Card>
   );

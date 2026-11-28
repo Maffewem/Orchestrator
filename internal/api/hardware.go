@@ -64,12 +64,24 @@ type LEDColours struct {
 	Brightness int `json:"brightness,omitempty"`
 }
 
+// LEDProfileInfo is one choice in the profile list.
+type LEDProfileInfo struct {
+	ID        string `json:"id"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 // LEDStatus is the agent's answer to led.list.
 type LEDStatus struct {
 	Profile string `json:"profile"`
 	// Supported is false when the profile has no way to drive LEDs on this device; Note says why.
 	Supported bool   `json:"supported"`
 	Note      string `json:"note,omitempty"`
+	// Configured is false until someone has chosen a profile for this device, so the dashboard can ask
+	// instead of guessing.
+	Configured bool `json:"configured"`
+	// Profiles says which LED profiles this device can use, and why not when it cannot.
+	Profiles []LEDProfileInfo `json:"profiles,omitempty"`
 	// Colours is true when the LEDs can show colours and brightness, so the dashboard offers those controls.
 	Colours bool      `json:"colours,omitempty"`
 	LEDs    []LED     `json:"leds"`

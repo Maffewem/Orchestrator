@@ -77,7 +77,7 @@ type bladeLEDs struct {
 
 func newBladeLEDs(devExists func() bool, open func() (pixelWriter, error)) ledDriver {
 	if !devExists() {
-		return unsupportedLEDs{note: "No " + bladePIODev + " on this device. Blade LEDs need a Pi 5 or CM5 (their GPIO goes through the RP1 chip's PIO). CM4 blades are not supported yet."}
+		return unsupportedLEDs{note: "The Compute Blade lights need a Pi 5 or CM5, because they are wired through a chip (RP1) that a CM4 does not have (no " + bladePIODev + " on this device). CM4 blades are not supported yet; use the Raspberry Pi profile for this device."}
 	}
 	return &bladeLEDs{open: open}
 }

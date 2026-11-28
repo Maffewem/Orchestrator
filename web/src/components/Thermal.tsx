@@ -47,7 +47,7 @@ function BladeInstall({ d, onDone, installed, latest }: { d: Device; onDone: () 
         <Modal title="Install the Compute Blade agent" onClose={() => !busy && setOpen(false)}>
           <div className="space-y-4 text-sm">
             <p>
-              {d.name} will download the latest <code>bladectl</code> Debian package (it includes the agent; a separate agent package is added if the release has one) from the compute-blade-community GitHub release, check their SHA-256 against GitHub's, install them as root and start the <code>compute-blade-agent</code> service. This needs a Debian-based system (such as Raspberry Pi OS) running the Orchestrator agent directly, not in a container.
+              {d.name} will download the latest <code>compute-blade-agent</code> Debian package (it includes <code>bladectl</code>) from the compute-blade-community GitHub release, check its SHA-256 against GitHub's, install it as root and start the <code>compute-blade-agent</code> service. This needs a Debian-based system (such as Raspberry Pi OS) running the Orchestrator agent directly, not in a container.
             </p>
             <Field label={`Type ${d.name} to confirm`}>
               <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
@@ -85,18 +85,6 @@ export default function Thermal({ d }: { d: Device }) {
   const edit = (f: (x: ThermalPolicy) => ThermalPolicy) => {
     setP(f(p));
     setDirty(true);
-  };
-  const markBlade = async (on: boolean) => {
-    setSaving(true);
-    setError(null);
-    try {
-      await api.setThermal(d.id, { ...v.data!.policy, is_blade: on });
-      v.reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
   };
   const pr = p.protect;
   const curve = p.curve?.length ? p.curve : defaultCurve;
@@ -153,16 +141,7 @@ export default function Thermal({ d }: { d: Device }) {
         </Card>
       )}
 
-      {supported && (
-        <label className="flex items-start gap-2 px-1 text-sm">
-          <input type="checkbox" className="mt-0.5" checked={!!p.is_blade} disabled={saving} onChange={(e) => markBlade(e.target.checked)} />
-          <span>
-            This device is a Compute Blade (CM4 or CM5)
-            <span className="block text-xs text-neutral-500">Offers installing the Compute Blade agent for fan control. Independent of the LED profile.</span>
-          </span>
-        </label>
-      )}
-      {supported && (status?.blade_version || (!fan && (p.is_blade || leds.data?.config.profile === "blade"))) && (
+      {supported && (status?.blade_version || (!fan && (leds.data?.config.profile === "blade" || leds.data?.config.profile === "blade-cm4"))) && (
         <>
           <BladeInstall d={d} onDone={v.reload} installed={status?.blade_version} latest={v.data.blade_latest} />
           {status?.blade_version && (
@@ -183,7 +162,7 @@ export default function Thermal({ d }: { d: Device }) {
           {!fan ? (
             <p className="text-sm text-neutral-500">
               No fan the agent can read was found. Fan control appears when the device exposes a PWM fan through Linux (such as the Raspberry Pi 5 fan), or a Compute Blade fan unit is set up
-              (see the agent's <code>ORCH_PWM_FAN</code> and <code>bladectl</code> options).
+              (see the agent's <code>ORCH_PWM_FAN</code> and <code>bladectl</code> options). On a Compute Blade, set "Type of device" to a Compute Blade type under Hardware to get the install button here.
             </p>
           ) : (
             <>

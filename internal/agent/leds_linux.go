@@ -44,7 +44,13 @@ var ledProfiles = map[string]func(root string) ledDriver{
 	api.LEDProfileBlade: func(string) ledDriver {
 		return newBladeLEDs(func() bool { _, err := os.Stat(bladePIODev); return err == nil }, rp1Opener)
 	},
+	api.LEDProfileBladeCM4: func(string) ledDriver {
+		return unsupportedLEDs{note: bladeCM4Note}
+	},
 }
+
+// bladeCM4Note is shown for the CM4 blade type: it can be chosen, it just has no lights to drive.
+const bladeCM4Note = "LEDs are not supported on a Compute Blade with a CM4 (they need the CM5's RP1 chip). Choosing this type still lets the dashboard treat the device as a Compute Blade for fan control."
 
 type unsupportedLEDs struct{ note string }
 
@@ -348,9 +354,11 @@ func (c *ledCtl) list() api.LEDStatus {
 	st := api.LEDStatus{Profile: c.cfg.Profile, Supported: note == "" && err == nil, Note: note, Config: c.cfg, LEDs: leds, Values: c.values}
 	_, st.Colours = c.drv.(colourDriver)
 	st.Configured = c.configured
-	for _, id := range []string{api.LEDProfilePi, api.LEDProfileBlade} {
+	for _, id := range []string{api.LEDProfilePi, api.LEDProfileBlade, api.LEDProfileBladeCM4} {
 		info := api.LEDProfileInfo{ID: id, Available: true}
-		if mk := ledProfiles[id]; mk != nil {
+		if id == api.LEDProfileBladeCM4 {
+			info.Reason = bladeCM4Note // informational: the type itself can always be chosen
+		} else if mk := ledProfiles[id]; mk != nil {
 			if _, why, _ := mk(c.root).List(); why != "" {
 				info.Available, info.Reason = false, why
 			}

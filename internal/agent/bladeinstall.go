@@ -70,17 +70,17 @@ func installBlade(ctx context.Context, hc *http.Client, apiURL, arch string, run
 		}
 		return nil
 	}
-	// The release ships bladectl's package, which also carries the agent and its service; a
-	// separate compute-blade-agent package is installed too when one exists.
+	// The release has a compute-blade-agent package (which includes bladectl) and a bladectl-only
+	// one; the agent package is installed when it exists, else the bladectl one.
 	agent, ctl := pick("compute-blade-agent"), pick("bladectl")
-	if ctl == nil {
+	if agent == nil && ctl == nil {
 		var names []string
 		for _, as := range rel.Assets {
 			if strings.HasSuffix(as.Name, ".deb") {
 				names = append(names, as.Name)
 			}
 		}
-		return "", fmt.Errorf("release %s has no bladectl %s package (.deb files: %s)", rel.Tag, debArch, strings.Join(names, ", "))
+		return "", fmt.Errorf("release %s has no compute-blade-agent or bladectl %s package (.deb files: %s)", rel.Tag, debArch, strings.Join(names, ", "))
 	}
 	dir, err := os.MkdirTemp("", "blade-install")
 	if err != nil {
@@ -88,9 +88,11 @@ func installBlade(ctx context.Context, hc *http.Client, apiURL, arch string, run
 	}
 	defer os.RemoveAll(dir)
 	var files []string
+	// The agent package already contains /usr/bin/bladectl, so installing the bladectl package
+	// next to it fails with a file conflict: use the agent package alone when there is one.
 	pkgs := []*releaseAsset{ctl}
 	if agent != nil {
-		pkgs = []*releaseAsset{agent, ctl}
+		pkgs = []*releaseAsset{agent}
 	}
 	for _, as := range pkgs {
 		want, ok := strings.CutPrefix(as.Digest, "sha256:")

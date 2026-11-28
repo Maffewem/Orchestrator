@@ -599,7 +599,7 @@ func TestLEDProfilesAndConfigured(t *testing.T) {
 	if st.Configured {
 		t.Fatal("a device nobody has configured must say so")
 	}
-	if len(st.Profiles) != 2 || !st.Profiles[0].Available {
+	if len(st.Profiles) != 3 || !st.Profiles[0].Available {
 		t.Fatalf("profiles: %+v", st.Profiles)
 	}
 	if _, err := os.Stat(bladePIODev); err != nil && (st.Profiles[1].Available || st.Profiles[1].Reason == "") {
@@ -614,5 +614,28 @@ func TestLEDProfilesAndConfigured(t *testing.T) {
 	// And it survives a restart.
 	if !newLEDCtl(filepath.Dir(c.path), root, nil).list().Configured {
 		t.Fatal("configured is lost across a restart")
+	}
+}
+
+func TestBladeCM4TypeCanBeChosen(t *testing.T) {
+	c := newLEDCtl(t.TempDir(), t.TempDir(), nil)
+	if err := c.setConfig(api.LEDConfig{Profile: api.LEDProfileBladeCM4}); err != nil {
+		t.Fatalf("the CM4 blade type must be selectable: %v", err)
+	}
+	st := c.list()
+	if st.Profile != api.LEDProfileBladeCM4 || st.Supported {
+		t.Fatalf("profile %q supported %v", st.Profile, st.Supported)
+	}
+	var found bool
+	for _, p := range st.Profiles {
+		if p.ID == api.LEDProfileBladeCM4 {
+			found = true
+			if !p.Available || !strings.Contains(p.Reason, "not supported") {
+				t.Fatalf("CM4 blade profile info: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the CM4 blade type is not listed")
 	}
 }

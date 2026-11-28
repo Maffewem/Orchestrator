@@ -28,7 +28,8 @@ type bladectlLEDs struct {
 	run    func(bin string, args ...string) (string, error)
 
 	mu      sync.Mutex
-	stealth bool // we switched stealth mode on
+	stealth bool                // we switched stealth mode on
+	worked  map[string][]string // the spelling that worked for each change
 }
 
 func newBladectlLEDs() ledDriver {
@@ -53,20 +54,93 @@ func (b *bladectlLEDs) List() ([]api.LED, string, error) {
 	return []api.LED{{Name: bladeCM4LEDName, Role: "status", Max: 1}}, "", nil
 }
 
-// stealthSet turns stealth mode on or off. The flag spelling differs between bladectl versions, so
-// the common forms are tried in turn and the last error is reported.
-func (b *bladectlLEDs) stealthSet(bin string, on bool) error {
-	forms := [][]string{{"set", "stealth", "--enable"}, {"set", "stealth", "on"}}
-	if !on {
-		forms = [][]string{{"set", "stealth", "--disable"}, {"set", "stealth", "off"}}
+// column reads one column of `bladectl get status`, a box-drawn table with a header row and one row for
+// the blade: "│ BLADE │ ... │ STEALTH MODE │ IDENTIFY │ ...". It returns "" when the column is missing.
+func statusColumn(out, name string) string {
+	var header, row []string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "│") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "│"), "│")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if header == nil {
+			header = cells
+		} else if row == nil {
+			row = cells
+		}
+	}
+	for i, h := range header {
+		if strings.EqualFold(h, name) && i < len(row) {
+			return row[i]
+		}
+	}
+	return ""
+}
+
+// state reads the IDENTIFY or STEALTH MODE column, lower-cased.
+func (b *bladectlLEDs) state(bin, column string) (string, bool) {
+	out, err := b.run(bin, "get", "status")
+	if err != nil {
+		return "", false
+	}
+	v := strings.ToLower(statusColumn(out, column))
+	return v, v != ""
+}
+
+func isOn(v string) bool {
+	switch v {
+	case "active", "on", "enabled", "yes", "true":
+		return true
+	}
+	return false
+}
+
+// bladectl 0.11.5 has no --clear: `set identify --confirm` is what ends identify (never --wait, which blocks
+// until a button is pressed). Other versions spell the "off" and "on" forms differently, and some have no flag for them at all, so
+// each change tries the known spellings in turn and checks the result in `get status` after each.
+var (
+	identifyOffForms = [][]string{{"set", "identify", "--confirm"}, {"set", "identify", "--clear"}, {"unset", "identify"}, {"clear", "identify"}, {"set", "identify", "off"}, {"set", "identify", "--off"}, {"set", "identify", "--disable"}}
+	stealthOnForms   = [][]string{{"set", "stealth", "--enable"}, {"set", "stealth", "on"}, {"set", "stealth", "--on"}, {"set", "stealth", "true"}, {"set", "stealth"}}
+	stealthOffForms  = [][]string{{"set", "stealth", "--disable"}, {"set", "stealth", "off"}, {"unset", "stealth"}, {"set", "stealth", "--off"}, {"set", "stealth", "false"}, {"set", "stealth", "--clear"}}
+)
+
+// change makes one column reach the wanted state: nothing is run when it is already there, and each
+// spelling is tried until the status shows it. The spelling that worked is remembered.
+func (b *bladectlLEDs) change(bin, column string, wantOn bool, forms [][]string) error {
+	if v, ok := b.state(bin, column); ok && isOn(v) == wantOn {
+		return nil
+	}
+	if b.worked == nil {
+		b.worked = map[string][]string{}
+	}
+	key := column
+	if wantOn {
+		key += "+"
+	}
+	try := forms
+	if w := b.worked[key]; w != nil {
+		try = append([][]string{w}, forms...)
 	}
 	var last error
-	for _, f := range forms {
+	for _, f := range try {
 		out, err := b.run(bin, f...)
-		if err == nil {
+		if err != nil {
+			last = fmt.Errorf("bladectl %s: %v: %s", strings.Join(f, " "), err, strings.TrimSpace(out))
+			continue
+		}
+		v, ok := b.state(bin, column)
+		if !ok || isOn(v) == wantOn {
+			// Without a readable status the command is taken at its word.
+			b.worked[key] = f
 			return nil
 		}
-		last = fmt.Errorf("bladectl %s: %v: %s", strings.Join(f, " "), err, strings.TrimSpace(out))
+		last = fmt.Errorf("bladectl %s ran but %s is still %s", strings.Join(f, " "), column, v)
+	}
+	if last == nil {
+		last = errors.New("no bladectl command changed " + column)
 	}
 	return last
 }
@@ -85,7 +159,7 @@ func (b *bladectlLEDs) Set(name, pattern string) error {
 	case "identify":
 		// Identify must be visible even while Lights off is on; it is put back afterwards.
 		if b.stealth {
-			if err := b.stealthSet(bin, false); err == nil {
+			if err := b.change(bin, "STEALTH MODE", false, stealthOffForms); err == nil {
 				b.stealth = false
 			}
 		}
@@ -94,21 +168,21 @@ func (b *bladectlLEDs) Set(name, pattern string) error {
 		}
 		return nil
 	case "off", "stealth":
-		b.run(bin, "set", "identify", "--clear")
-		if err := b.stealthSet(bin, true); err != nil {
+		b.change(bin, "IDENTIFY", false, identifyOffForms)
+		if err := b.change(bin, "STEALTH MODE", true, stealthOnForms); err != nil {
 			return err
 		}
 		b.stealth = true
 		return nil
 	case "restore":
-		b.run(bin, "set", "identify", "--clear")
+		identErr := b.change(bin, "IDENTIFY", false, identifyOffForms)
 		if b.stealth {
-			if err := b.stealthSet(bin, false); err != nil {
+			if err := b.change(bin, "STEALTH MODE", false, stealthOffForms); err != nil {
 				return err
 			}
 			b.stealth = false
 		}
-		return nil
+		return identErr
 	}
 	return errors.New(bladeCM4Note)
 }

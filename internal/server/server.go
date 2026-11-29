@@ -163,6 +163,7 @@ func New(ctx context.Context, st *store.Store, cfg Config) (*Server, string, err
 		cfg.DockerHost = "unix:///var/run/docker.sock"
 	}
 	s := &Server{store: st, cfg: cfg, log: cfg.Logger, githubAPI: cfg.GitHubAPI, cloudflareAPI: "https://api.cloudflare.com/client/v4", metrics: newMetricsHistory(720), hist: newDeviceHistory(), wstats: newWorkerStats(), polled: map[string]string{}, up: newUpdateState(), streams: newStreamHub(), trusted: trusted, cfSem: make(chan struct{}, cfMaxConcurrentBuilds)}
+	s.streams.onEnd = s.auditEnd
 	s.docker, _ = agent.NewDocker(cfg.DockerHost)
 	s.mig.persist = s.persistMigration
 

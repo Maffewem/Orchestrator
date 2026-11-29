@@ -6,7 +6,7 @@ import { useCrumbs } from "../components/Layout";
 import ContainerTable from "../components/ContainerTable";
 import { ImportContainers } from "../components/Adopt";
 import { useCan } from "../components/auth";
-import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
+import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, ChartTimes, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
 import { EventList } from "./Activity";
 import { DeploymentRow } from "./Projects";
 import { DeviceSummary } from "./Devices";
@@ -18,6 +18,7 @@ import Thermal from "../components/Thermal";
 import DevicePower from "../components/DevicePower";
 import ContainerIssues, { isContainerIssueText } from "../components/ContainerIssues";
 import HardwareMetrics, { CompareCard, PressureStats, availableGraphs, pressureSeries, type GraphKey } from "../components/HardwareMetrics";
+import { Pager, usePaged } from "../components/Pager";
 
 const ranges: { key: DeviceRange; long: string }[] = [
   { key: "1h", long: "the last hour" },
@@ -399,7 +400,9 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
   const hwHint = d.status !== "online" || !samples.data || hasHW ? null : agentHasHW
     ? "This device's kernel exposes no disk, network or power counters, so those graphs are not shown."
     : "Disk I/O, network, power and clock graphs need a newer agent. Update the agent from the Updates page to see them.";
+  const times = s.map((x) => Date.parse(x.time));
   return (
+    <ChartTimes.Provider value={times.every((t) => !isNaN(t)) ? times : null}>
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
         {hwHint && <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm text-neutral-600">{hwHint}</p>}
@@ -552,11 +555,13 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
         )}
       </div>
     </div>
+    </ChartTimes.Provider>
   );
 }
 
 function DeviceDeployments({ d }: { d: Device }) {
-  const deps = usePoll(() => api.deployments({ device: d.id }), 5000, [d.id]);
+  const deps = usePoll(() => api.deployments({ device: d.id, limit: 200 }), 5000, [d.id]);
+  const paged = usePaged(deps.data ?? [], "device-deployments", 10);
   const projects = usePoll(api.projects, 30000);
   const name = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "deleted project";
   return (
@@ -567,18 +572,20 @@ function DeviceDeployments({ d }: { d: Device }) {
         <p className="px-5 py-6 text-sm text-neutral-500">Nothing has been deployed to this device yet.</p>
       ) : (
         <div className="divide-y divide-neutral-100">
-          {deps.data.map((x) => (
+          {paged.items.map((x) => (
             <DeploymentRow key={x.id} d={x} title={name(x.project_id)} />
           ))}
         </div>
       )}
+      <Pager paged={paged} noun="Deployments" />
     </Card>
   );
 }
 
 function DeviceActivity({ d, limit = 200, bare }: { d: Device; limit?: number; bare?: boolean }) {
   const events = usePoll(() => api.events(d.id, limit), 5000, [d.id, limit]);
-  const body = !events.data ? <Loading /> : <EventList events={events.data} compact={bare} />;
+  const paged = usePaged(events.data ?? [], "device-activity", 25);
+  const body = !events.data ? <Loading /> : <><EventList events={bare ? events.data : paged.items} compact={bare} />{!bare && <Pager paged={paged} noun="Activity" />}</>;
   return bare ? body : <Card>{body}</Card>;
 }
 

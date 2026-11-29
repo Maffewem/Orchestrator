@@ -4,7 +4,7 @@ import { Box, Cloud, Globe, Rocket, SlidersHorizontal, Activity } from "lucide-r
 import { api, type MetricPrefs, type MetricPrefsView, type MetricsRange, type Project, type ProjectMetrics, type WorkerMetrics } from "../api";
 import { bytes, cx, uptime, usePoll } from "../lib";
 import { useCan } from "./auth";
-import { Badge, Button, Card, CardHeader, ErrorNote, LineChart, Modal, RefreshButton, Skeleton } from "./ui";
+import { Badge, Button, Card, CardHeader, ChartTimes, ErrorNote, LineChart, Modal, RefreshButton, Skeleton } from "./ui";
 import { CloudflareMetrics } from "./CloudflareProject";
 
 // The Metrics tab for a worker: a container on a device (resources and proxy traffic), or a
@@ -368,6 +368,7 @@ function ContainerResources({ m, loading }: { m: WorkerMetrics | null; loading: 
   const memVals = defined(s.map((x) => (x.mem != null ? x.mem / 1024 / 1024 : undefined)));
   const health = cur?.health;
   return (
+    <ChartTimes.Provider value={s.map((x) => x.t * 1000)}>
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Tile
@@ -442,6 +443,7 @@ function ContainerResources({ m, loading }: { m: WorkerMetrics | null; loading: 
         )}
       </div>
     </div>
+    </ChartTimes.Provider>
   );
 }
 
@@ -459,6 +461,7 @@ function ProxyTraffic({ m, loading }: { m: WorkerMetrics | null; loading: boolea
   const perMin = (v: number) => (m ? v / (m.step / 60) : v);
   const err = t && t.requests ? (t.c5xx / t.requests) * 100 : 0;
   return (
+    <ChartTimes.Provider value={s.map((x) => x.t * 1000)}>
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <Tile loading={loading} label="Requests" value={t ? fmtNum(t.requests) : "—"} sub={p?.hosts.join(", ")} />
@@ -499,6 +502,7 @@ function ProxyTraffic({ m, loading }: { m: WorkerMetrics | null; loading: boolea
         </Card>
       </div>
     </div>
+    </ChartTimes.Provider>
   );
 }
 
@@ -519,6 +523,7 @@ function WorkerRequests({ pm, loading }: { pm: ProjectMetrics | null; loading: b
   const statusRows = Object.entries(cf?.by_status ?? {}).map(([k, v]) => ({ label: OUTCOME[k] ?? k, value: v, color: k === "success" ? "#16794c" : k === "clientDisconnected" ? "#a3a3a3" : "#c2362b" }));
   const versions = Object.entries(cf?.by_version ?? {}).sort((a, b) => b[1] - a[1]);
   return (
+    <ChartTimes.Provider value={s.map((x) => x.t * 1000)}>
     <div className="space-y-4">
       {cf?.note && <p className="rounded-lg border border-neutral-200 bg-white px-4 py-2.5 text-sm text-neutral-600">{cf.note}</p>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
@@ -577,6 +582,7 @@ function WorkerRequests({ pm, loading }: { pm: ProjectMetrics | null; loading: b
         )}
       </div>
     </div>
+    </ChartTimes.Provider>
   );
 }
 

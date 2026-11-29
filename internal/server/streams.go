@@ -21,7 +21,10 @@ const (
 	streamClaimWait  = 30 * time.Second // the agent must pick a stream up within this
 	streamClientIdle = 60 * time.Second // no browser activity for this long ends a stream
 	streamShellIdle  = 15 * time.Minute // a shell nobody types in is closed
+	streamShellMax   = 8 * time.Hour    // a terminal is closed after this long however busy it is
 	maxStreams       = 8                // open streams per device
+	maxTerminals     = 3                // open terminals (shells and consoles) per device
+	maxInputChunk    = 64 << 10         // largest piece of typed or pasted input in one request
 )
 
 // stream is one open pipe. Output is buffered with an absolute offset so the browser can
@@ -65,6 +68,12 @@ type stream struct {
 	esc    bool
 	tail   string
 	secret bool
+	cut    bool // the current line passed maxAuditLine and the rest is not recorded
+
+	onEnd   func(*stream) // called once when the stream ends; set by the hub
+	ended   bool
+	endedAt time.Time
+	typed   int // lines audited, for the end-of-session note
 }
 
 const maxAuditLine = 512
@@ -83,21 +92,28 @@ func (st *stream) auditInput(data []byte) []string {
 			st.esc = true
 		case b == '\r' || b == '\n':
 			if len(st.line) > 0 {
+				st.typed++
 				if st.secret {
 					done = append(done, "[hidden input]")
 				} else {
-					done = append(done, string(st.line))
+					l := string(st.line)
+					if st.cut {
+						l += " [truncated]"
+					}
+					done = append(done, l)
 				}
 			}
-			st.line, st.secret = st.line[:0], false
+			st.line, st.secret, st.cut = st.line[:0], false, false
 		case b == 0x7f || b == 0x08:
 			if n := len(st.line); n > 0 {
 				st.line = st.line[:n-1]
 			}
 		case b == 0x03 || b == 0x15: // Ctrl-C, Ctrl-U: the line is thrown away
-			st.line = st.line[:0]
+			st.line, st.cut = st.line[:0], false
 		case b >= 0x20 && len(st.line) < maxAuditLine:
 			st.line = append(st.line, b)
+		case b >= 0x20:
+			st.cut = true
 		}
 	}
 	return done
@@ -127,7 +143,12 @@ func (st *stream) finish(msg string) {
 		return
 	}
 	st.closed, st.errMsg = true, msg
+	st.endedAt = time.Now()
 	st.signal()
+	if st.onEnd != nil && !st.ended {
+		st.ended = true
+		go st.onEnd(st)
+	}
 }
 
 // expire closes the stream when nobody is using it. Callers hold mu.
@@ -140,10 +161,13 @@ func (st *stream) expire(now time.Time) {
 		st.finish("")
 	case st.interactive() && now.Sub(st.lastInput) > streamShellIdle:
 		st.finish("the shell was closed after 15 minutes without input")
+	case st.interactive() && now.Sub(st.created) > streamShellMax:
+		st.finish("the shell was closed after 8 hours; open a new one")
 	}
 }
 
 type streamHub struct {
+	onEnd   func(*stream)
 	mu      sync.Mutex
 	streams map[string]*stream
 	wake    chan struct{} // closed when a new stream is waiting for an agent
@@ -164,13 +188,16 @@ func (h *streamHub) open(req api.StreamRequest, deviceID, user string) (*stream,
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
-	live := 0
+	live, terminals := 0, 0
 	for id, st := range h.streams {
 		st.mu.Lock()
 		st.expire(now)
 		dead := st.closed && now.Sub(st.lastClient) > 2*time.Minute
 		if !st.closed && st.deviceID == deviceID {
 			live++
+			if st.interactive() {
+				terminals++
+			}
 		}
 		st.mu.Unlock()
 		if dead {
@@ -180,7 +207,10 @@ func (h *streamHub) open(req api.StreamRequest, deviceID, user string) (*stream,
 	if live >= maxStreams {
 		return nil, fmt.Errorf("too many open streams on this device (limit %d); close one first", maxStreams)
 	}
-	st := &stream{StreamRequest: req, deviceID: deviceID, user: user, created: now, lastClient: now, lastInput: now,
+	if terminals >= maxTerminals && (req.Kind == api.StreamShell || req.Kind == api.StreamConsole) {
+		return nil, fmt.Errorf("too many terminals open on this device (limit %d); close one first", maxTerminals)
+	}
+	st := &stream{onEnd: h.onEnd, StreamRequest: req, deviceID: deviceID, user: user, created: now, lastClient: now, lastInput: now,
 		wake: make(chan struct{}), cols: req.Cols, rows: req.Rows}
 	h.streams[req.ID] = st
 	close(h.wake)
@@ -230,6 +260,12 @@ func (s *Server) streamFor(w http.ResponseWriter, r *http.Request) (*stream, boo
 	if st.interactive() {
 		if id := identityFrom(r); id == nil || store.RoleRank(id.Role) < store.RoleRank(store.RoleAdmin) {
 			writeError(w, http.StatusForbidden, "only administrators can use a shell or the console")
+			return nil, false
+		}
+		// A terminal belongs to the person who opened it. Another administrator may close it
+		// but not read or type into it.
+		if r.Method != http.MethodDelete && actorName(r) != st.user {
+			writeError(w, http.StatusForbidden, "this terminal was opened by "+st.user)
 			return nil, false
 		}
 	}
@@ -297,6 +333,10 @@ func (s *Server) handleOpenStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if target == nil {
 		writeError(w, http.StatusNotFound, "that device has no such container")
+		return
+	}
+	if req.Kind == api.StreamShell && (d.Offline || time.Since(d.LastSeen) > s.offlineAfter()) {
+		writeError(w, http.StatusConflict, d.Name+" is offline")
 		return
 	}
 	if req.Kind == api.StreamShell && target.State != "running" {
@@ -375,6 +415,10 @@ func (s *Server) handleStreamInput(w http.ResponseWriter, r *http.Request) {
 	}
 	var in api.StreamInput
 	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Data) > maxInputChunk {
+		writeError(w, http.StatusRequestEntityTooLarge, "too much input in one go; paste in smaller pieces")
 		return
 	}
 	st.mu.Lock()
@@ -505,4 +549,32 @@ func newStreamID() string {
 	b := make([]byte, 12)
 	rand.Read(b)
 	return "str_" + hex.EncodeToString(b)
+}
+
+// auditEnd records that a terminal has ended, with how long it lasted and how many lines
+// were typed. A line left half typed is recorded as such.
+func (s *Server) auditEnd(st *stream) {
+	if !st.interactive() {
+		return
+	}
+	st.mu.Lock()
+	pending := ""
+	if len(st.line) > 0 && !st.secret {
+		pending = string(st.line)
+	}
+	msg := fmt.Sprintf("%s's terminal %s ended after %s (%d lines typed)", st.user, st.where(),
+		st.endedAt.Sub(st.created).Round(time.Second), st.typed)
+	if st.errMsg != "" {
+		msg += ": " + st.errMsg
+	}
+	if pending != "" {
+		msg += "; unfinished line: " + pending
+	}
+	dev := st.deviceID
+	st.mu.Unlock()
+	name := "shell.closed"
+	if st.Kind == api.StreamConsole {
+		name = "console.closed"
+	}
+	s.event(context.Background(), dev, "info", name, msg)
 }

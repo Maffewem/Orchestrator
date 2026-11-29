@@ -142,3 +142,42 @@ func (h *harness) makeUser(name, role string) string {
 	}
 	return s.Token
 }
+
+func TestTerminalProtections(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("pi-4")
+	h.do("POST", "/api/agent/heartbeat", reg.AgentToken, api.HeartbeatRequest{
+		Host:       api.HostInfo{Capabilities: []string{api.CapStream}},
+		Containers: []api.Container{{ID: "c1", Name: "aurora", State: "running"}}}, &api.HeartbeatResponse{})
+	var ids []string
+	for i := 0; i < maxTerminals+1; i++ {
+		var out struct {
+			ID string `json:"id"`
+		}
+		code := h.do("POST", "/api/devices/"+reg.DeviceID+"/streams", adminToken, map[string]any{"kind": "shell", "container": "aurora"}, &out)
+		if i < maxTerminals && code != http.StatusCreated {
+			t.Fatalf("open %d: %d", i, code)
+		}
+		if i == maxTerminals && code != http.StatusTooManyRequests {
+			t.Fatalf("terminal limit: %d", code)
+		}
+		ids = append(ids, out.ID)
+	}
+	big := make([]byte, maxInputChunk+1)
+	if code := h.do("POST", "/api/streams/"+ids[0]+"/input", adminToken, api.StreamInput{Data: big}, nil); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("big input: %d", code)
+	}
+	// Closing records an end-of-session note.
+	h.do("POST", "/api/streams/"+ids[0]+"/input", adminToken, api.StreamInput{Data: []byte("ls\\r")}, nil)
+	h.do("DELETE", "/api/streams/"+ids[0], adminToken, nil, nil)
+	time.Sleep(200 * time.Millisecond)
+	var evs []struct{ Kind string }
+	h.do("GET", "/api/events", adminToken, nil, &evs)
+	found := false
+	for _, e := range evs {
+		found = found || e.Kind == "shell.closed"
+	}
+	if !found {
+		t.Fatalf("no shell.closed event: %+v", evs)
+	}
+}

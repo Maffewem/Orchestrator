@@ -298,7 +298,7 @@ function LEDCard({ d }: { d: Device }) {
 
         {chosen && (
           <section className="flex items-center justify-between gap-4">
-            <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light off. Identify still works.</span></span>
+            <span className="text-sm"><b>Lights off</b><br /><span className="text-neutral-500">Keep every light off, including the board's own green activity and red power lights. Identify still works. The Ethernet port lights are wired into the socket and can't be switched off by software.</span></span>
             <Toggle label="Lights off" checked={!!cfg.stealth} onChange={(v) => setCfg({ ...cfg, stealth: v })} />
           </section>
         )}

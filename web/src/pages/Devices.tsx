@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Search, Server } from "luci
 import { api, type Device } from "../api";
 import { useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CodeBlock, Empty, Field, HealthBadge, Loading, Meter, Modal, PageHeader, StatusDot, Toggle, inputClass, SecretInput } from "../components/ui";
+import { Pager, usePaged } from "../components/Pager";
 import { ago, bytesOrDash, cx, pct, usePoll } from "../lib";
 
 const STEPS = ["Basics", "Networking", "Options", "Install"] as const;
@@ -296,6 +297,7 @@ export default function DevicesPage() {
     return list;
   }, [data, q, status, label, sort, desc]);
 
+  const paged = usePaged(shown, "devices");
   const rowClass = (d: Device) => cx("hover:bg-neutral-50", identifying(d) && "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400");
   const pick = (k: SortKey) => {
     const nd = k === sort ? !desc : k !== "name";
@@ -367,7 +369,7 @@ export default function DevicesPage() {
             <Card><Empty title="No devices match">Clear the search or filters to see all {data.length} devices.</Empty></Card>
           ) : view === "grid" ? (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {shown.map((d) => (
+              {paged.items.map((d) => (
                 <Card key={d.id} className={rowClass(d)}>
                   <Link to={`/devices/${d.id}`} className="block space-y-4 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -379,6 +381,7 @@ export default function DevicesPage() {
                   </Link>
                 </Card>
               ))}
+              <div className="sm:col-span-2 xl:col-span-3"><Card><Pager paged={paged} noun="Devices" /></Card></div>
             </div>
           ) : (
             <Card className="divide-y divide-neutral-100">
@@ -391,7 +394,7 @@ export default function DevicesPage() {
                 ))}
                 <span />
               </div>
-              {shown.map((d) => (
+              {paged.items.map((d) => (
                 <Link key={d.id} to={`/devices/${d.id}`} className={cx("grid grid-cols-1 items-center gap-4 px-5 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_9rem_2.5rem]", rowClass(d))}>
                   <DeviceTitle d={d} />
                   <DeviceMeters d={d} />
@@ -401,6 +404,7 @@ export default function DevicesPage() {
                   </div>
                 </Link>
               ))}
+              <Pager paged={paged} noun="Devices" />
             </Card>
           )}
           <p className="mt-3 text-xs text-neutral-500">

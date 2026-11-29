@@ -729,3 +729,31 @@ func TestOldCM4BladeTypeBecomesBlade(t *testing.T) {
 		t.Fatalf("a saved blade-cm4 should become the single blade type, got %q", st.Profile)
 	}
 }
+
+// Lights off on a Compute Blade must also switch the board's own ACT and PWR LEDs, and put them back.
+func TestLightsOffHoldsBoardLEDs(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"ACT", "PWR"} {
+		d := filepath.Join(root, n)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "trigger"), []byte("none [mmc0] heartbeat"), 0o644)
+		os.WriteFile(filepath.Join(d, "brightness"), []byte("1"), 0o644)
+		os.WriteFile(filepath.Join(d, "max_brightness"), []byte("1"), 0o644)
+	}
+	c := &ledCtl{root: root, state: map[string]string{}, identify: map[string]bool{}, board: newSysfsLEDs(root)}
+	c.drv = unsupportedLEDs{note: "x"}
+	c.cfg.Stealth = true
+	c.mu.Lock()
+	c.applyLocked()
+	c.mu.Unlock()
+	if got := readTrim(filepath.Join(root, "ACT", "trigger")); got != "none" || readTrim(filepath.Join(root, "ACT", "brightness")) != "0" {
+		t.Fatalf("ACT not off: %q", got)
+	}
+	c.cfg.Stealth = false
+	c.mu.Lock()
+	c.applyLocked()
+	c.mu.Unlock()
+	if got := readTrim(filepath.Join(root, "PWR", "trigger")); got != "mmc0" {
+		t.Fatalf("PWR trigger not restored: %q", got)
+	}
+}

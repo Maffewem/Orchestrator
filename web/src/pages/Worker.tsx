@@ -16,6 +16,7 @@ import { DeploymentLine, Sparkline, versionId } from "../components/DeploymentLi
 import { confirmDialog } from "../components/dialogs";
 import { AdoptDialog, adoptable } from "../components/Adopt";
 import { PackagePlus } from "lucide-react";
+import { Pager, usePaged } from "../components/Pager";
 
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -129,6 +130,7 @@ function WorkerActions({ w, onDone }: { w: FleetContainer; onDone: () => void })
 function Deployments({ w }: { w: FleetContainer }) {
   const projectId = w.project_id;
   const deps = usePoll(() => (projectId ? api.projectDeployments(projectId) : Promise.resolve([] as Deployment[])), 4000, [projectId]);
+  const pagedDeps = usePaged(deps.data ?? [], "worker-deployments", 10);
   const metrics = usePoll(() => api.deviceMetrics(w.device_id), 15000, [w.device_id]);
   const device = usePoll(() => api.device(w.device_id), 10000, [w.device_id]);
   useTick(1000);
@@ -190,11 +192,12 @@ function Deployments({ w }: { w: FleetContainer }) {
           <Empty title="No deployments yet" />
         ) : (
           <div className="divide-y divide-neutral-100">
-            {deps.data.map((d) => (
+            {pagedDeps.items.map((d) => (
               <DeploymentLine key={d.id} d={d} live={active?.id === d.id} onChanged={deps.reload} />
             ))}
           </div>
         )}
+        <Pager paged={pagedDeps} noun="Deployments" />
       </Card>
     </div>
   );
@@ -206,6 +209,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
   const isAdmin = useCan("admin");
   const policy = usePoll(() => api.backupPolicy(w.device_id, w.name), 0, [w.device_id, w.name]);
   const backups = usePoll(() => api.backups().then((all) => all.filter((b) => b.device_id === w.device_id && b.container_name === w.name)), 3000, [w.device_id, w.name]);
+  const pagedBackups = usePaged(backups.data ?? [], "worker-backups", 10);
   const [p, setP] = useState<BackupPolicy | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -351,7 +355,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
           <Empty icon={<Archive className="size-8" />} title="No backups yet" />
         ) : (
           <Table head={["Taken", "Type", "Status", "Size", ""]}>
-            {backups.data.map((b) => (
+            {pagedBackups.items.map((b) => (
               <tr key={b.id} className="hover:bg-neutral-50">
                 <Td className="whitespace-nowrap">{ago(b.created_at)}</Td>
                 <Td><Badge>{b.source === "scheduled" ? "Scheduled" : "Manual"}</Badge></Td>
@@ -375,6 +379,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
             ))}
           </Table>
         )}
+        <Pager paged={pagedBackups} noun="Backups" />
       </Card>
     </div>
   );

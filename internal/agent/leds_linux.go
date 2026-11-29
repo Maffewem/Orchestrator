@@ -232,6 +232,8 @@ type ledCtl struct {
 	root       string
 	cfg        api.LEDConfig
 	drv        ledDriver
+	board      *sysfsLEDs // the board's own ACT/PWR LEDs, held off by Lights off on carriers whose driver does not cover them
+	boardOff   bool
 	state      map[string]string // what the rules want per LED: ok, warn, crit; identify while flashing
 	values     map[string]float64
 	identify   map[string]bool // LEDs held by an identify run
@@ -264,6 +266,11 @@ func (c *ledCtl) useProfile() {
 	}
 	if c.drv != nil {
 		c.drv.Restore()
+	}
+	c.restoreBoard()
+	c.board = nil
+	if c.cfg.Profile != api.LEDProfilePi {
+		c.board = newSysfsLEDs(c.root)
 	}
 	c.drv = mk(c.root)
 	c.state = map[string]string{}
@@ -428,9 +435,50 @@ func ledLevel(v float64, r api.LEDRule) string {
 
 var ledPattern = map[string]string{"ok": "restore", "warn": "slow", "crit": "fast", "stealth": "off"}
 
+// boardLEDNames lists the board's own activity and power LEDs (ACT, PWR) that the kernel exposes.
+func (c *ledCtl) boardLEDNames() []string {
+	var out []string
+	leds, note, err := c.board.List()
+	if err != nil || note != "" {
+		return nil
+	}
+	for _, l := range leds {
+		if l.Role != "other" {
+			out = append(out, l.Name)
+		}
+	}
+	return out
+}
+
+// syncBoard switches the board's own LEDs off while Lights off is on and puts them back after. A carrier
+// profile such as the Compute Blade drives only its own lights, so without this the green ACT LED of the
+// Pi stays lit. The Ethernet port LEDs are wired in hardware and cannot be switched by software.
+func (c *ledCtl) syncBoard() {
+	if c.board == nil {
+		return
+	}
+	switch {
+	case c.cfg.Stealth && !c.boardOff:
+		for _, n := range c.boardLEDNames() {
+			c.board.Set(n, "off")
+		}
+		c.boardOff = true
+	case !c.cfg.Stealth && c.boardOff:
+		c.restoreBoard()
+	}
+}
+
+func (c *ledCtl) restoreBoard() {
+	if c.board != nil {
+		c.board.Restore()
+	}
+	c.boardOff = false
+}
+
 // applyLocked evaluates the rules and drives each LED to its worst state. Callers hold mu.
 func (c *ledCtl) applyLocked() {
 	want := map[string]string{}
+	c.syncBoard()
 	if c.cfg.Stealth {
 		if leds, note, err := c.drv.List(); err == nil && note == "" {
 			for _, l := range leds {
@@ -483,6 +531,7 @@ func (c *ledCtl) run(ctx context.Context) {
 		case <-ctx.Done():
 			c.mu.Lock()
 			c.drv.Restore()
+			c.restoreBoard()
 			c.mu.Unlock()
 			return
 		case <-t.C:

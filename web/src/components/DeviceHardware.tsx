@@ -164,10 +164,10 @@ function LEDCard({ d }: { d: Device }) {
   const chosen = (cfg.profile as string) !== "";
   const blade = cfg.profile === "blade";
   const profileInfo = (id: string) => status.profiles?.find((p) => p.id === id);
-  const cm4Blade = (cfg.profile as string) === "blade-cm4";
-  // Only a type the device cannot use blocks saving; the CM4 blade type can always be chosen, its note is just information.
-  const unavailableReason = chosen && !cm4Blade && profileInfo(cfg.profile)?.available === false ? profileInfo(cfg.profile)?.reason : undefined;
-  const canColour = blade || (!!status.colours && cfg.profile === status.profile);
+  // One Compute Blade type: a CM5 also gets colours and warning rules, a CM4 only Identify and Lights off.
+  const cm4Blade = blade && !profileInfo("blade")?.colours;
+  const unavailableReason = chosen && !blade && profileInfo(cfg.profile)?.available === false ? profileInfo(cfg.profile)?.reason : undefined;
+  const canColour = (blade && !cm4Blade) || (!!status.colours && cfg.profile === status.profile);
   const colours = cfg.colours ?? {};
   const setColour = (patch: Partial<NonNullable<LEDConfig["colours"]>>) => setCfg({ ...cfg, colours: { ...colours, ...patch } });
   const setRule = (i: number, patch: Partial<LEDRule>) => setCfg({ ...cfg, rules: rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
@@ -202,30 +202,27 @@ function LEDCard({ d }: { d: Device }) {
       <CardHeader title="LEDs" subtitle="Show a high temperature, CPU, memory or disk reading on the device's lights." />
       <div className="space-y-6 p-5">
         <section className="space-y-3">
-          <Field label="Device type" hint={blade ? "Compute Blade lights need a Pi 5 or CM5." : cm4Blade ? "On a CM4, Identify and Lights off are available. Colours and warning rules need a CM5." : "Raspberry Pi: the green activity and red power lights."}>
+          <Field label="Device type" hint={cm4Blade ? "On a CM4, Identify and Lights off are available. Colours and warning rules need a CM5." : blade ? "Compute Blade: two lights with colours and warning rules." : "Raspberry Pi: the green activity and red power lights."}>
             <select className={inputClass} value={cfg.profile} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as LEDConfig["profile"] })}>
               {!chosen && <option value="">Choose…</option>}
               <option value="pi" disabled={profileInfo("pi")?.available === false}>Raspberry Pi{profileInfo("pi")?.available === false ? " (not available here)" : ""}</option>
-              <option value="blade" disabled={profileInfo("blade")?.available === false && cfg.profile !== "blade"}>
-                Compute Blade{profileInfo("blade")?.available === false ? " (not available here)" : ""}
-              </option>
-              <option value="blade-cm4">Compute Blade (CM4)</option>
+              <option value="blade">Compute Blade</option>
             </select>
           </Field>
           {unavailableReason && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unavailableReason}</p>}
-          {cm4Blade && status.note && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{status.note}</p>}
-          {blade && !unavailableReason && (
+          {cm4Blade && profileSaved && status.note && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{status.note}</p>}
+          {blade && !cm4Blade && !unavailableReason && (
             <details className="text-xs text-neutral-500">
               <summary className="cursor-pointer">About Compute Blade lights (experimental)</summary>
               <p className="mt-1">
-                The two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. This has had little testing on real blades. On a CM4 blade, choose Compute Blade (CM4).
+                The two lights (blade-top, blade-edge) are driven through the Pi 5 / CM5's PIO block on GPIO18, which needs <code>/dev/pio0</code>. This has had little testing on real blades.
               </p>
             </details>
           )}
           {!chosen ? (
             <p className="text-sm text-neutral-500">Choose a device type to see its lights.</p>
           ) : !profileSaved ? (
-            <p className="text-sm text-neutral-500">Save to see this device type's lights.</p>
+            <p className="text-sm text-neutral-500">Save to apply this type; its lights are then listed here.</p>
           ) : shown.length === 0 ? (
             <p className="text-sm text-neutral-500">No lights found for this device type.</p>
           ) : (

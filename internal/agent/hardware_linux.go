@@ -65,9 +65,9 @@ func (a *Agent) identifyInfo() *api.IdentifyInfo {
 	for _, l := range st.LEDs {
 		if l.Role != "other" {
 			if st.Profile == api.LEDProfileBlade {
-				return &api.IdentifyInfo{Available: true, Method: "Compute Blade LEDs (blue pulse)"}
-			}
-			if st.Profile == api.LEDProfileBladeCM4 {
+				if st.Colours {
+					return &api.IdentifyInfo{Available: true, Method: "Compute Blade LEDs (blue pulse)"}
+				}
 				return &api.IdentifyInfo{Available: true, Method: "Compute Blade identify LED"}
 			}
 			return &api.IdentifyInfo{Available: true, Method: "Activity and power LEDs"}

@@ -41,10 +41,14 @@ type colourDriver interface {
 // no driver says so in the dashboard instead of silently doing nothing.
 var ledProfiles = map[string]func(root string) ledDriver{
 	api.LEDProfilePi: func(root string) ledDriver { return newSysfsLEDs(root) },
+	// One Compute Blade type for every board: a CM5 has the PIO block and gets the full colour driver,
+	// a CM4 does not and is driven through bladectl (Identify and Lights off only).
 	api.LEDProfileBlade: func(string) ledDriver {
-		return newBladeLEDs(func() bool { _, err := os.Stat(bladePIODev); return err == nil }, rp1Opener)
+		if _, err := os.Stat(bladePIODev); err != nil {
+			return newBladectlLEDs()
+		}
+		return newBladeLEDs(func() bool { return true }, rp1Opener)
 	},
-	api.LEDProfileBladeCM4: func(string) ledDriver { return newBladectlLEDs() },
 }
 
 type unsupportedLEDs struct{ note string }
@@ -242,11 +246,9 @@ func newLEDCtl(dir, root string, sample func() map[string]float64) *ledCtl {
 	if b, err := os.ReadFile(c.path); err == nil {
 		c.configured = json.Unmarshal(b, &c.cfg) == nil
 	}
-	// A blade chosen on a device without the PIO block (a CM4) can only be the CM4 blade type.
-	if c.cfg.Profile == api.LEDProfileBlade {
-		if _, err := os.Stat(bladePIODev); err != nil {
-			c.cfg.Profile = api.LEDProfileBladeCM4
-		}
+	// The CM4-specific blade type of earlier versions is now the single Compute Blade type.
+	if c.cfg.Profile == api.LEDProfileBladeCM4 {
+		c.cfg.Profile = api.LEDProfileBlade
 	}
 	c.useProfile()
 	return c
@@ -355,10 +357,15 @@ func (c *ledCtl) list() api.LEDStatus {
 	st := api.LEDStatus{Profile: c.cfg.Profile, Supported: note == "" && err == nil, Note: note, Config: c.cfg, LEDs: leds, Values: c.values}
 	_, st.Colours = c.drv.(colourDriver)
 	st.Configured = c.configured
-	for _, id := range []string{api.LEDProfilePi, api.LEDProfileBlade, api.LEDProfileBladeCM4} {
+	for _, id := range []string{api.LEDProfilePi, api.LEDProfileBlade} {
 		info := api.LEDProfileInfo{ID: id, Available: true}
-		if id == api.LEDProfileBladeCM4 {
-			info.Reason = bladeCM4Note // informational: the type itself can always be chosen
+		if id == api.LEDProfileBlade {
+			// Always selectable. Colours and warning rules need the PIO block of a CM5.
+			_, perr := os.Stat(bladePIODev)
+			info.Colours = perr == nil
+			if perr != nil {
+				info.Reason = bladeCM4Note // informational only
+			}
 		} else if mk := ledProfiles[id]; mk != nil {
 			if _, why, _ := mk(c.root).List(); why != "" {
 				info.Available, info.Reason = false, why

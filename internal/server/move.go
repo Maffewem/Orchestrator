@@ -162,9 +162,9 @@ func (s *Server) pausedMiddleware(next http.Handler) http.Handler {
 			strings.HasPrefix(r.URL.Path, "/api/") && s.movePaused() {
 			p := r.URL.Path
 			if !strings.HasPrefix(p, "/api/agent/") && !strings.HasPrefix(p, "/api/auth/") && !strings.HasPrefix(p, "/api/server-move") {
-				msg := "Changes are paused while this server is being moved. Finish or cancel the move first (Settings > Move the server)."
+				msg := "Changes are paused while this server is being moved. Finish or cancel the move first (Settings > Server migration)."
 				if to := s.standby(); to != "" {
-					msg = "This server handed over to " + to + ". Make changes there, or take this server back from Move the server."
+					msg = "This server handed over to " + to + ". Make changes there, or take this server back from Server migration."
 				}
 				writeError(w, http.StatusLocked, msg)
 				return
@@ -640,7 +640,7 @@ func (s *Server) handleMoveBack(w http.ResponseWriter, r *http.Request) {
 	s.setStandby(ctx, mf.OldURL)
 	note := ""
 	if err := s.peerCall(ctx, mf.OldURL, mf.Token, "resume", ""); err != nil {
-		note = "The previous server could not be reached. Devices will go back to it when it is running again; on it, open Move the server and choose \"Take this server back\"."
+		note = "The previous server could not be reached. Devices will go back to it when it is running again; on it, open Server migration and choose \"Take this server back\"."
 	}
 	s.event(ctx, "", "warn", "servermove.back", "Handing control back to "+mf.OldURL)
 	writeJSON(w, http.StatusOK, map[string]any{"view": s.moveView(ctx), "note": note})

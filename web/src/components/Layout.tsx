@@ -38,8 +38,8 @@ export const settingsSections = [
   ["images", "Image retention"],
   ["graphs", "Graph history"],
   ["serverbackup", "Server backup"],
-  ["mainserver", "Move the server"],
-  ["join", "Join token"],
+  ["mainserver", "Server migration"],
+  ["join", "Join tokens"],
   ["agents", "Server connectivity"],
 ] as const;
 
@@ -109,7 +109,7 @@ function MoveBanner() {
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
       <span>{msg}</span>
-      <Link to="/settings#mainserver" className="font-medium underline">Open Move the server</Link>
+      <Link to="/settings#mainserver" className="font-medium underline">Open Server migration</Link>
     </div>
   );
 }

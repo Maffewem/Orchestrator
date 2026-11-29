@@ -165,7 +165,7 @@ export function FlashDialog({ d, disk, onClose }: { d: Device; disk: Disk; onClo
             <input type="checkbox" className="mt-1" checked={enrol} onChange={(e) => setEnrol(e.target.checked)} />
             <span>
               Register the rebuilt machine automatically on first boot
-              <span className="block text-xs text-neutral-500">Adds a one-time job to the new system that installs the agent with a one-use enrolment token (48 hours, root-only file, deleted afterwards; revocable in Settings). Needs an ext4 root partition.</span>
+              <span className="block text-xs text-neutral-500">Adds a one-time job to the new system that installs the agent with a one-use temporary join token (48 hours, root-only file, deleted afterwards; revocable in Settings). Needs an ext4 root partition.</span>
             </span>
           </label>
           {enrol && (
@@ -310,7 +310,7 @@ function timeLeft(iso: string): string {
 
 const lifetimes: [string, number][] = [["1 hour", 1], ["1 day", 24], ["1 week", 168], ["30 days", 720]];
 
-/** Scoped enrolment tokens: they expire, have a use limit and can be revoked. For cards, disks and bundles that carry a credential. */
+/** Temporary join tokens (called enrolment tokens in the API): they expire, have a use limit and can be revoked. For cards, disks and bundles that carry a credential. */
 export function EnrolTokens() {
   const list = usePoll(() => api.enrolTokens(), 30000, []);
   const [label, setLabel] = useState("");
@@ -362,7 +362,7 @@ export function EnrolTokens() {
           {t.status !== "active" && <Badge tone={t.status === "revoked" ? "bad" : "neutral"}>{t.status}</Badge>}
         </div>
         <p className="text-xs text-neutral-500">
-          {t.uses} of {t.max_uses} {t.max_uses === 1 ? "device" : "devices"} enrolled · {t.status === "active" ? `expires ${timeLeft(t.expires_at)}` : `ended ${new Date(t.expires_at).toLocaleDateString()}`}
+          {t.uses} of {t.max_uses} {t.max_uses === 1 ? "device" : "devices"} joined · {t.status === "active" ? `expires ${timeLeft(t.expires_at)}` : `ended ${new Date(t.expires_at).toLocaleDateString()}`}
           {t.devices?.length ? ` · ${t.devices.join(", ")}` : ""}
         </p>
       </div>
@@ -377,12 +377,12 @@ export function EnrolTokens() {
   return (
     <div className="space-y-5 p-5 text-sm">
       <WarnNote>
-        An enrolment token lets a device join this server without the join token. Anyone holding a card, drive or disk that contains one can enrol a device until the token expires, runs out of uses or is revoked. Keep that media somewhere safe, allow only the time and number of devices you need, and revoke the token straight away if the media is lost.
+        A temporary join token works like the permanent join token above, but it expires, joins a limited number of devices and can be revoked. Anyone holding a card, drive or disk that contains one can enrol a device until the token expires, runs out of uses or is revoked. Keep that media somewhere safe, allow only the time and number of devices you need, and revoke the token straight away if the media is lost.
       </WarnNote>
       {list.error && <ErrorNote>{list.error}</ErrorNote>}
 
       <section>
-        <h3 className="mb-1 font-semibold">Active tokens</h3>
+        <h3 className="mb-1 font-semibold">Active temporary tokens</h3>
         {active.length === 0 ? (
           <p className="text-neutral-500">None. Tokens are temporary: each one stops working when it expires or runs out of uses. Rebuilds create their own, valid for 48 hours and one device.</p>
         ) : (
@@ -399,7 +399,7 @@ export function EnrolTokens() {
       </section>
 
       <section className="rounded-lg border border-neutral-200 p-4">
-        <h3 className="mb-3 font-semibold">Create a token</h3>
+        <h3 className="mb-3 font-semibold">Create a temporary token</h3>
         <div className="space-y-4">
           <Field label="Label" hint="Where this token will be kept, so you know what to revoke if it is lost.">
             <input className={inputClass} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Master SD card, workshop shelf" />

@@ -227,7 +227,7 @@ export interface DiskReport {
 
 export type Health = "ok" | "warning" | "critical";
 
-export interface FanInfo { driver: string; name: string; controllable: boolean; percent: number; rpm?: number; note?: string }
+export interface FanInfo { driver: string; name: string; controllable: boolean; percent: number; rpm?: number; note?: string; rpm_stuck?: boolean }
 export interface ThermalPolicy {
   rev?: number;
   fan_mode: "auto" | "manual" | "curve";

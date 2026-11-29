@@ -414,6 +414,7 @@ type bladeFan struct {
 	temp      float64
 	readAt    time.Time
 	readEvery time.Duration
+	seen      map[int]int // duty -> the RPM last read at it, to notice a reading that ignores the duty
 }
 
 var (
@@ -438,6 +439,7 @@ func (f *bladeFan) refresh() {
 		if m := bladeFanRE.FindStringSubmatch(out); m != nil {
 			f.rpm, _ = strconv.Atoi(m[1])
 			f.pct, _ = strconv.Atoi(m[2])
+			f.note(f.pct, f.rpm)
 		}
 	}
 	if out, err := bladectlOutput(f.bin, "get", "temp"); err == nil {
@@ -445,6 +447,42 @@ func (f *bladeFan) refresh() {
 			f.temp, _ = strconv.ParseFloat(m[1], 64)
 		}
 	}
+}
+
+// note remembers the RPM read at a duty (the last few distinct duties only).
+func (f *bladeFan) note(pct, rpm int) {
+	if rpm <= 0 || pct < 0 {
+		return
+	}
+	if f.seen == nil {
+		f.seen = map[int]int{}
+	}
+	if _, ok := f.seen[pct]; !ok && len(f.seen) >= 8 {
+		f.seen = map[int]int{}
+	}
+	f.seen[pct] = rpm
+}
+
+// rpmStuck reports whether readings at duties at least 40 points apart differ by under 10%:
+// a fan that really slows down does much more than that.
+func (f *bladeFan) rpmStuck() bool {
+	loP, hiP, loR, hiR := 101, -1, 0, 0
+	for p, r := range f.seen {
+		if p < loP {
+			loP, loR = p, r
+		}
+		if p > hiP {
+			hiP, hiR = p, r
+		}
+	}
+	if hiP-loP < 40 || loR <= 0 {
+		return false
+	}
+	d := hiR - loR
+	if d < 0 {
+		d = -d
+	}
+	return d*10 < max(hiR, loR)
 }
 
 // Temp is the temperature bladectl reports, for the device's sensor list.
@@ -459,7 +497,7 @@ func (f *bladeFan) Info() api.FanInfo {
 	f.refresh()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return api.FanInfo{Driver: "bladectl", Name: "Compute Blade fan unit", Controllable: true, Percent: f.pct, RPM: f.rpm,
+	return api.FanInfo{Driver: "bladectl", Name: "Compute Blade fan unit", Controllable: true, Percent: f.pct, RPM: f.rpm, RPMStuck: f.rpmStuck(),
 		Note: "Controlled through bladectl; tested on a blade with the smart fan unit"}
 }
 

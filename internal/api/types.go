@@ -351,6 +351,9 @@ type FanInfo struct {
 	Percent      int    `json:"percent"`        // current duty, 0-100; -1 when unknown
 	RPM          int    `json:"rpm,omitempty"`  // 0 when the fan has no tachometer
 	Note         string `json:"note,omitempty"` // e.g. that a driver is unverified
+	// RPMStuck is set when the speed reading has not followed the duty that was set, so the
+	// tachometer (or the driver behind it) may be reporting a fixed value.
+	RPMStuck bool `json:"rpm_stuck,omitempty"`
 }
 
 // CurvePoint maps a temperature to a fan duty.

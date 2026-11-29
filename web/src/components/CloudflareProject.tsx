@@ -132,12 +132,34 @@ export function CloudflareOverview({ p }: { p: Project }) {
                 </dd>
               </div>
             )}
-            {st?.domains && st.domains.length > 1 && (
+            {st?.default_url && st.default_url !== st.url && (
               <div className="flex justify-between gap-3">
-                <dt className="text-neutral-500">Domains</dt>
-                <dd className="truncate text-right">{st.domains.join(", ")}</dd>
+                <dt className="text-neutral-500">Default address</dt>
+                <dd className="min-w-0">
+                  <a href={st.default_url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-primary hover:underline">
+                    <span className="truncate">{st.default_url.replace(/^https:\/\//, "")}</span>
+                    <ExternalLink className="size-3 shrink-0" />
+                  </a>
+                </dd>
               </div>
             )}
+            {st?.custom_domains?.map((d) => (
+              <div key={d.kind + d.host + d.detail} className="flex items-center justify-between gap-3">
+                <dt className="text-neutral-500">{d.kind === "route" ? "Route" : "Custom domain"}</dt>
+                <dd className="flex min-w-0 items-center gap-2">
+                  {d.host.includes("*") ? (
+                    <span className="truncate font-mono text-[13px]">{d.host}</span>
+                  ) : (
+                    <a href={`https://${d.host}`} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline">
+                      <span className="truncate">{d.host}</span>
+                      <ExternalLink className="size-3 shrink-0" />
+                    </a>
+                  )}
+                  {d.status && <Badge tone={d.status === "active" ? "ok" : "warn"}>{d.status}</Badge>}
+                </dd>
+              </div>
+            ))}
+            {st?.domains_note && <p className="text-xs text-amber-600">{st.domains_note}</p>}
             {st && (
               <p className="text-xs text-neutral-400">Checked {ago(st.polled_at)}. Pull requests are deployed as previews on the Previews tab.</p>
             )}

@@ -259,25 +259,40 @@ func (s *Server) cfRemotePages(ctx context.Context, tok, acct, name string, r *c
 	}
 
 	if projErr == nil {
-		def := "https://" + proj.Subdomain
-		_ = def
 		for _, h := range proj.Domains {
 			if h == proj.Subdomain || strings.HasSuffix(h, ".pages.dev") {
 				continue
 			}
 			r.Domains = append(r.Domains, cfRemoteDomain{Host: h, Kind: "pages-domain", Status: "active"})
 		}
-		// The domains endpoint says whether each is verified and has its certificate.
+		// The domains endpoint is the source of truth: it lists every custom domain, including ones
+		// still pending verification, with their status and certificate.
 		var doms []struct {
 			Name   string `json:"name"`
 			Status string `json:"status"`
 		}
-		if err := s.cfCall(ctx, tok, http.MethodGet, base+"/domains", nil, &doms); err == nil {
-			for i := range r.Domains {
-				for _, d := range doms {
-					if d.Name == r.Domains[i].Host && d.Status != "" {
-						r.Domains[i].Status = d.Status
+		if err := s.cfCall(ctx, tok, http.MethodGet, base+"/domains", nil, &doms); err != nil {
+			r.Notes["domains"] = cfWhyDenied(err, need) + " Domains shown here come from the project record and may lack their status."
+		} else {
+			for _, d := range doms {
+				if d.Name == "" || strings.HasSuffix(d.Name, ".pages.dev") {
+					continue
+				}
+				found := false
+				for i := range r.Domains {
+					if r.Domains[i].Host == d.Name {
+						found = true
+						if d.Status != "" {
+							r.Domains[i].Status = d.Status
+						}
 					}
+				}
+				if !found {
+					st := d.Status
+					if st == "" {
+						st = "pending"
+					}
+					r.Domains = append(r.Domains, cfRemoteDomain{Host: d.Name, Kind: "pages-domain", Status: st})
 				}
 			}
 		}

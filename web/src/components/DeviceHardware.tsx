@@ -25,7 +25,7 @@ export function useIdentifying(d: Device): boolean {
 
 /** Starts or stops flashing a device's LEDs (blue on a blade). Without a controllable LED the dashboard
  * highlight is all there is, so the button is only shown where the agent can drive one. */
-export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged: () => void; compact?: boolean }) {
+export function IdentifyToggle({ d, onChanged, compact, iconOnly }: { d: Device; onChanged: () => void; compact?: boolean; iconOnly?: boolean }) {
   const isAdmin = useCan("admin");
   const [busy, setBusy] = useState(false);
   const identifying = useIdentifying(d);
@@ -56,7 +56,7 @@ export function IdentifyToggle({ d, onChanged, compact }: { d: Device; onChanged
         }
       }}
     >
-      {identifying ? (compact ? "Stop" : "Stop flashing") : "Identify"}
+      {iconOnly ? <span className="sr-only">{identifying ? "Stop flashing" : "Identify"}</span> : identifying ? (compact ? "Stop" : "Stop flashing") : "Identify"}
     </Button>
   );
 }

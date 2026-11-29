@@ -1,8 +1,8 @@
 import { useCan } from "../components/auth";
 import { IdentifyToggle } from "../components/DeviceHardware";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Plus, Server } from "lucide-react";
+import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Search, Server } from "lucide-react";
 import { api, type Device } from "../api";
 import { useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CodeBlock, Empty, Field, HealthBadge, Loading, Meter, Modal, PageHeader, StatusDot, Toggle, inputClass, SecretInput } from "../components/ui";
@@ -196,11 +196,114 @@ export function DeviceSummary({ d }: { d: Device }) {
   );
 }
 
+type SortKey = "name" | "status" | "cpu" | "memory" | "disk" | "containers" | "seen";
+const SORTS: { id: SortKey; label: string }[] = [
+  { id: "name", label: "Name" },
+  { id: "status", label: "Status" },
+  { id: "cpu", label: "CPU" },
+  { id: "memory", label: "Memory" },
+  { id: "disk", label: "Disk" },
+  { id: "containers", label: "Containers" },
+  { id: "seen", label: "Last seen" },
+];
+const sortValue = (d: Device, k: SortKey): number | string => {
+  switch (k) {
+    case "name": return d.name.toLowerCase();
+    case "status": return d.status === "online" ? (d.health === "ok" ? 2 : 1) : 0;
+    case "cpu": return d.metrics.cpu_percent;
+    case "memory": return pct(d.metrics.memory_used, d.metrics.memory_total);
+    case "disk": return pct(d.metrics.disk_used, d.metrics.disk_total);
+    case "containers": return d.containers.length;
+    case "seen": return new Date(d.last_seen).getTime();
+  }
+};
+const remember = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const recall = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+
+function DeviceStats({ d }: { d: Device }) {
+  const running = d.containers.filter((c) => c.state === "running").length;
+  return (
+    <div className="space-y-0.5 text-xs tabular-nums text-neutral-500 md:text-right">
+      <p>{running}/{d.containers.length} containers</p>
+      <p>{d.metrics.temp_c ? `${d.metrics.temp_c.toFixed(0)}°C · ` : ""}Load {d.metrics.load5.toFixed(2)}</p>
+      <p>Seen {ago(d.last_seen)}</p>
+    </div>
+  );
+}
+
+function DeviceMeters({ d }: { d: Device }) {
+  return (
+    <div className="grid grid-cols-3 gap-4">
+      <Meter label={`CPU · ${d.host.cpus ? `${d.host.cpus} ${d.host.cpus === 1 ? "core" : "cores"}` : "—"}`} value={d.metrics.cpu_percent} />
+      <Meter label={`Memory · ${bytesOrDash(d.metrics.memory_total)}`} value={pct(d.metrics.memory_used, d.metrics.memory_total)} />
+      <Meter label={`Disk · ${bytesOrDash(d.metrics.disk_total)}`} value={pct(d.metrics.disk_used, d.metrics.disk_total)} />
+    </div>
+  );
+}
+
+function DeviceTitle({ d }: { d: Device }) {
+  return (
+    <div className="min-w-0">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+        <StatusDot status={d.status} />
+        <span className="truncate">{d.name}</span>
+        <HealthBadge health={d.health} status={d.status} />
+        {d.maintenance && <Badge tone="warn">Maintenance</Badge>}
+      </p>
+      <p className="mt-1 flex text-xs text-neutral-500">
+        <DeviceSummary d={d} />
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        {d.labels.map((l) => (
+          <Badge key={l}>{l}</Badge>
+        ))}
+        {d.host.agent_version && <span className="text-[11px] text-neutral-400">agent {d.host.agent_version}</span>}
+      </div>
+    </div>
+  );
+}
+
+const identifying = (d: Device) => !!d.identifying_until && new Date(d.identifying_until) > new Date();
+
 export default function DevicesPage() {
   useCrumbs([{ label: "Devices" }]);
   const { data, reload } = usePoll(api.devices, 5000);
   const [adding, setAdding] = useState(false);
   const isAdmin = useCan("admin");
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("all");
+  const [label, setLabel] = useState("all");
+  const [sort, setSort] = useState<SortKey>(recall("devices.sort", "name") as SortKey);
+  const [desc, setDesc] = useState(recall("devices.desc", "0") === "1");
+  const [view, setView] = useState<"list" | "grid">(recall("devices.view", "list") === "grid" ? "grid" : "list");
+
+  const labels = useMemo(() => [...new Set((data ?? []).flatMap((d) => d.labels))].sort(), [data]);
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = (data ?? []).filter((d) => {
+      if (status === "online" && d.status !== "online") return false;
+      if (status === "offline" && d.status !== "offline") return false;
+      if (status === "attention" && (d.status !== "online" || d.health === "ok") && !d.maintenance) return false;
+      if (label !== "all" && !d.labels.includes(label)) return false;
+      if (!needle) return true;
+      return [d.name, d.host.hostname, d.host.model, d.host.arch, ...(d.host.addresses ?? []), ...d.labels].some((v) => v?.toLowerCase().includes(needle));
+    });
+    list.sort((a, b) => {
+      const x = sortValue(a, sort), y = sortValue(b, sort);
+      const c = x < y ? -1 : x > y ? 1 : 0;
+      return (desc ? -c : c) || a.name.localeCompare(b.name);
+    });
+    return list;
+  }, [data, q, status, label, sort, desc]);
+
+  const rowClass = (d: Device) => cx("hover:bg-neutral-50", identifying(d) && "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400");
+  const pick = (k: SortKey) => {
+    const nd = k === sort ? !desc : k !== "name";
+    setSort(k);
+    setDesc(nd);
+    remember("devices.sort", k);
+    remember("devices.desc", nd ? "1" : "0");
+  };
 
   return (
     <>
@@ -230,43 +333,80 @@ export default function DevicesPage() {
           </Empty>
         </Card>
       ) : (
-        <Card className="divide-y divide-neutral-100">
-          {data.map((d) => (
-            <Link key={d.id} to={`/devices/${d.id}`} className={`grid grid-cols-1 items-center gap-4 px-5 py-4 hover:bg-neutral-50 md:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_auto] ${d.identifying_until && new Date(d.identifying_until) > new Date() ? "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400" : ""}`}>
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 font-medium">
-                  <StatusDot status={d.status} />
-                  <span className="truncate">{d.name}</span>
-                  <HealthBadge health={d.health} status={d.status} />
-                  {d.maintenance && <Badge tone="warn">Maintenance</Badge>}
-                </p>
-                <p className="mt-1 flex text-xs text-neutral-500">
-                  <DeviceSummary d={d} />
-                </p>
-                {d.labels.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {d.labels.map((l) => (
-                      <Badge key={l}>{l}</Badge>
-                    ))}
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 basis-48">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
+              <input className={cx(inputClass, "pl-8")} placeholder="Search name, model, IP or label" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search devices" />
+            </div>
+            <select className={cx(inputClass, "w-auto")} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
+              <option value="all">All statuses</option>
+              <option value="online">Online</option>
+              <option value="offline">Offline</option>
+              <option value="attention">Needs attention</option>
+            </select>
+            {labels.length > 0 && (
+              <select className={cx(inputClass, "w-auto")} value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Filter by label">
+                <option value="all">All labels</option>
+                {labels.map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+            )}
+            <select className={cx(inputClass, "w-auto md:hidden")} value={sort} onChange={(e) => pick(e.target.value as SortKey)} aria-label="Sort by">
+              {SORTS.map((s) => <option key={s.id} value={s.id}>Sort: {s.label}</option>)}
+            </select>
+            <div className="inline-flex rounded-lg border border-neutral-200 bg-neutral-100 p-0.5">
+              {([["list", <List key="l" className="size-4" />, "List view"], ["grid", <LayoutGrid key="g" className="size-4" />, "Grid view"]] as const).map(([v, icon, t]) => (
+                <button key={v} title={t} aria-label={t} aria-pressed={view === v} onClick={() => { setView(v); remember("devices.view", v); }}
+                  className={cx("rounded-md px-2.5 py-2 sm:py-1.5", view === v ? "bg-white shadow-sm" : "text-neutral-500")}>
+                  {icon}
+                </button>
+              ))}
+            </div>
+          </div>
+          {shown.length === 0 ? (
+            <Card><Empty title="No devices match">Clear the search or filters to see all {data.length} devices.</Empty></Card>
+          ) : view === "grid" ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {shown.map((d) => (
+                <Card key={d.id} className={rowClass(d)}>
+                  <Link to={`/devices/${d.id}`} className="block space-y-4 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <DeviceTitle d={d} />
+                      <IdentifyToggle d={d} onChanged={reload} compact iconOnly />
+                    </div>
+                    <DeviceMeters d={d} />
+                    <DeviceStats d={d} />
+                  </Link>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <Card className="divide-y divide-neutral-100">
+              <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_9rem_2.5rem] gap-4 px-5 py-2 text-xs font-medium text-neutral-500 md:grid">
+                {([["name", "Device"], ["cpu", "CPU · Memory · Disk"], ["seen", "Activity"]] as [SortKey, string][]).map(([k, t]) => (
+                  <button key={k} onClick={() => pick(k)} className={cx("inline-flex items-center gap-1 text-left hover:text-neutral-900", k === "seen" && "justify-end")}>
+                    {t}
+                    {sort === k && (desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+                  </button>
+                ))}
+                <span />
+              </div>
+              {shown.map((d) => (
+                <Link key={d.id} to={`/devices/${d.id}`} className={cx("grid grid-cols-1 items-center gap-4 px-5 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_9rem_2.5rem]", rowClass(d))}>
+                  <DeviceTitle d={d} />
+                  <DeviceMeters d={d} />
+                  <DeviceStats d={d} />
+                  <div className="md:flex md:justify-end">
+                    <IdentifyToggle d={d} onChanged={reload} compact iconOnly />
                   </div>
-                )}
-              </div>
-              <div className="grid grid-cols-3 gap-4">
-                <Meter label={`CPU · ${d.host.cpus ? `${d.host.cpus} ${d.host.cpus === 1 ? "core" : "cores"}` : "—"}`} value={d.metrics.cpu_percent} />
-                <Meter label={`Memory · ${bytesOrDash(d.metrics.memory_total)}`} value={pct(d.metrics.memory_used, d.metrics.memory_total)} />
-                <Meter label={`Disk · ${bytesOrDash(d.metrics.disk_total)}`} value={pct(d.metrics.disk_used, d.metrics.disk_total)} />
-              </div>
-              <div className="text-xs text-neutral-500 md:text-right">
-                <p>{d.containers.filter((c) => c.state === "running").length}/{d.containers.length} containers</p>
-                <p className="mt-0.5">{d.metrics.temp_c ? `${d.metrics.temp_c.toFixed(0)}°C · ` : ""}Load {d.metrics.load5.toFixed(2)}</p>
-                <p className="mt-0.5">Seen {ago(d.last_seen)}</p>
-                <div className="mt-2 md:flex md:justify-end">
-                  <IdentifyToggle d={d} onChanged={reload} compact />
-                </div>
-              </div>
-            </Link>
-          ))}
-        </Card>
+                </Link>
+              ))}
+            </Card>
+          )}
+          <p className="mt-3 text-xs text-neutral-500">
+            Showing {shown.length} of {data.length}. Bars turn amber at 75% and red at 90%. Use the light-bulb button to flash a device's LEDs so you can find it.
+          </p>
+        </>
       )}
     </>
   );

@@ -243,3 +243,20 @@ func TestBladeFanReadsThroughFakeBladectl(t *testing.T) {
 		t.Fatal("fake rejects --auto, so Release must report the error")
 	}
 }
+
+func TestBladeFanFlagsRPMThatIgnoresDuty(t *testing.T) {
+	f := &bladeFan{}
+	f.note(20, 5121)
+	if f.rpmStuck() {
+		t.Fatal("one reading says nothing")
+	}
+	f.note(100, 5109)
+	if !f.rpmStuck() {
+		t.Fatal("5121 RPM at 20% and 5109 at 100% should be flagged")
+	}
+	f.note(100, 4800)
+	f.note(20, 2000)
+	if f.rpmStuck() {
+		t.Fatal("a reading that follows the duty must not be flagged")
+	}
+}

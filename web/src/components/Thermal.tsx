@@ -172,6 +172,7 @@ export default function Thermal({ d }: { d: Device }) {
                 <div><dt className="text-neutral-500">Control</dt><dd>{canFan ? <Badge tone="ok">Controllable</Badge> : <Badge>Read only</Badge>}</dd></div>
                 <div><dt className="text-neutral-500">Driver</dt><dd>{fan.driver}</dd></div>
               </dl>
+              {fan.rpm_stuck && <p className="text-xs text-amber-500">The RPM isn't following the speed setting, so the RPM reading may not be reliable. Check by ear, or with <code>bladectl get fan</code> at two different speeds.</p>}
               {fan.note && <p className="text-xs text-neutral-500">{fan.note}</p>}
             </>
           )}

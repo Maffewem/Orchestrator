@@ -8,6 +8,7 @@ import { useCrumbs } from "../components/Layout";
 import { Button, Card, Empty, Loading, PageHeader, StatusDot, StatusIcon, deploymentLabel } from "../components/ui";
 import PowerControls from "../components/PowerControls";
 import { ago, cx, duration, shortId, span, usePoll, useTick } from "../lib";
+import { Pager, usePaged } from "../components/Pager";
 
 export function SourceLabel({ p }: { p: Project }) {
   if (p.source.type === "cloudflare") {
@@ -109,6 +110,7 @@ export default function ProjectsPage() {
   useCrumbs([{ label: "Projects" }]);
   const nav = useNavigate();
   const { data, reload } = usePoll(api.projects, 5000);
+  const paged = usePaged(data ?? [], "projects", 10);
   const fleet = usePoll(api.containers, 5000);
   const [error, setError] = useState<string | null>(null);
   const canOperate = useCan("operator");
@@ -145,7 +147,7 @@ export default function ProjectsPage() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {data.map((p) => (
+          {paged.items.map((p) => (
             <div key={p.id} className="relative">
             <Link to={`/projects/${p.id}`}>
               <Card className="h-full p-5 transition-shadow hover:shadow-md">
@@ -197,6 +199,7 @@ export default function ProjectsPage() {
           ))}
         </div>
       )}
+      <Card className="mt-3 empty:hidden"><Pager paged={paged} noun="Projects" /></Card>
     </>
   );
 }

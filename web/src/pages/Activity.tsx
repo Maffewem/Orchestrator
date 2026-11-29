@@ -4,6 +4,7 @@ import { api, type Device, type Event } from "../api";
 import { useCrumbs } from "../components/Layout";
 import { Card, Empty, Loading, PageHeader } from "../components/ui";
 import { ago, cx, usePoll } from "../lib";
+import { Pager, usePaged } from "../components/Pager";
 
 export function EventList({ events, devices, compact }: { events: Event[]; devices?: Device[]; compact?: boolean }) {
   if (events.length === 0) return <Empty title="No activity yet" />;
@@ -39,12 +40,16 @@ export function EventList({ events, devices, compact }: { events: Event[]; devic
 
 export default function ActivityPage() {
   useCrumbs([{ label: "Activity" }]);
-  const events = usePoll(() => api.events(undefined, 200), 5000);
+  const events = usePoll(() => api.events(undefined, 500), 5000);
   const devices = usePoll(api.devices, 30000);
+  const paged = usePaged(events.data ?? [], "activity", 50);
   return (
     <>
       <PageHeader title="Activity" description="Registrations, deployments, container changes and alerts from across all your devices." />
-      <Card>{!events.data ? <Loading /> : <EventList events={events.data} devices={devices.data ?? []} />}</Card>
+      <Card>
+        {!events.data ? <Loading /> : <EventList events={paged.items} devices={devices.data ?? []} />}
+        <Pager paged={paged} noun="Activity" />
+      </Card>
     </>
   );
 }

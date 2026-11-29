@@ -8,6 +8,7 @@ import { useCan } from "./auth";
 import { LiveLogs, Shell } from "./Streams";
 import { AdoptDialog, adoptable, isSystem, isUnowned } from "./Adopt";
 import { confirmWithOption } from "./dialogs";
+import { Pager, usePaged } from "./Pager";
 
 /** Reachable URLs for a container's published ports on its device. */
 export function endpoints(c: Container, addresses: string[]): string[] {
@@ -108,6 +109,7 @@ export default function ContainerTable({
     }
   };
 
+  const paged = usePaged(sorted, "containers");
   const selectable = sorted.filter((c) => !isSystem(c));
   const togglePick = (c: Container | FleetContainer) =>
     setPicked((p) => {
@@ -288,7 +290,7 @@ export default function ContainerTable({
             "",
           ].filter((h) => h !== null)}
         >
-          {sorted.map((c) => {
+          {paged.items.map((c) => {
             const dev = "device_id" in c ? c.device_id : deviceId!;
             const running = c.state === "running";
             return (
@@ -315,7 +317,7 @@ export default function ContainerTable({
         </Table>
       </div>
       <ul className="divide-y divide-neutral-100 md:hidden">
-        {sorted.map((c) => {
+        {paged.items.map((c) => {
           const dev = "device_id" in c ? c.device_id : deviceId!;
           const eps = c.state === "running" ? endpointLinks(c) : null;
           return (
@@ -347,6 +349,7 @@ export default function ContainerTable({
           );
         })}
       </ul>
+      <Pager paged={paged} noun="Containers" />
       {logs && <LiveLogs deviceId={logs.deviceId} container={logs.c.id} name={logs.c.name} onClose={() => setLogs(null)} />}
       {adopting && (
         <AdoptDialog

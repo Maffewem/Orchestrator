@@ -7,6 +7,7 @@ import { Toggle } from "./Domains";
 import { useCan } from "./auth";
 import { ago, usePoll } from "../lib";
 import { confirmDialog } from "./dialogs";
+import { Pager, usePaged } from "./Pager";
 
 export function PreviewStatus({ s }: { s: Preview["status"] }) {
   if (s === "succeeded") return <Badge tone="ok">Ready</Badge>;
@@ -19,6 +20,7 @@ export default function PreviewsPanel({ projectId }: { projectId: string }) {
   const can = useCan("operator");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const paged = usePaged(q.data?.previews ?? [], "previews", 10);
   const v = q.data;
   if (!v) return q.error ? <ErrorNote>{q.error}</ErrorNote> : <Loading />;
   const save = async (enabled: boolean, max: number) => {
@@ -68,7 +70,7 @@ export default function PreviewsPanel({ projectId }: { projectId: string }) {
           </Empty>
         ) : (
           <Table head={["Pull request", "Branch", "Status", "URL", "Updated", ""]}>
-            {v.previews.map((p) => (
+            {paged.items.map((p) => (
               <tr key={p.id}>
                 <Td>
                   <span className="font-medium">#{p.pr}</span> {p.title}
@@ -97,6 +99,7 @@ export default function PreviewsPanel({ projectId }: { projectId: string }) {
             ))}
           </Table>
         )}
+        <Pager paged={paged} noun="Previews" />
       </Card>
     </div>
   );

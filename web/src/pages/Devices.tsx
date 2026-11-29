@@ -7,6 +7,7 @@ import { api, type Device } from "../api";
 import { useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CodeBlock, Empty, Field, HealthBadge, Loading, Meter, Modal, PageHeader, StatusDot, Toggle, inputClass, SecretInput } from "../components/ui";
 import { ago, bytesOrDash, cx, pct, usePoll } from "../lib";
+import { Pager, usePaged } from "../components/Pager";
 
 const STEPS = ["Basics", "Networking", "Options", "Install"] as const;
 
@@ -199,6 +200,7 @@ export function DeviceSummary({ d }: { d: Device }) {
 export default function DevicesPage() {
   useCrumbs([{ label: "Devices" }]);
   const { data, reload } = usePoll(api.devices, 5000);
+  const paged = usePaged(data ?? [], "devices");
   const [adding, setAdding] = useState(false);
   const isAdmin = useCan("admin");
 
@@ -231,7 +233,7 @@ export default function DevicesPage() {
         </Card>
       ) : (
         <Card className="divide-y divide-neutral-100">
-          {data.map((d) => (
+          {paged.items.map((d) => (
             <Link key={d.id} to={`/devices/${d.id}`} className={`grid grid-cols-1 items-center gap-4 px-5 py-4 hover:bg-neutral-50 md:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_auto] ${d.identifying_until && new Date(d.identifying_until) > new Date() ? "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400" : ""}`}>
               <div className="min-w-0">
                 <p className="flex items-center gap-2 font-medium">
@@ -266,6 +268,7 @@ export default function DevicesPage() {
               </div>
             </Link>
           ))}
+          <Pager paged={paged} noun="Devices" />
         </Card>
       )}
     </>

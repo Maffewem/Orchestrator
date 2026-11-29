@@ -137,7 +137,7 @@ export default function SettingsPage() {
     graphs: "graph history retention metrics cpu memory temperature sd card storage downsample days",
     serverbackup: "server backup restore database schedule download",
     mainserver: "main server move migrate promote device new server hand over standby",
-    join: "join token devices register",
+    join: "join token tokens temporary enrolment enrol devices register card disk",
     agents: "server address agents ip url discovery offline recover network",
   };
   const vis = (id: string) => !find.trim() || keywords[id].includes(find.trim().toLowerCase());
@@ -542,7 +542,7 @@ export default function SettingsPage() {
             defaultOpen={false}
             title={
               <span className="flex items-center gap-2">
-                <ArrowRightLeft className="size-4" /> Move the server
+                <ArrowRightLeft className="size-4" /> Server migration
               </span>
             }
             subtitle="Promote another device to run the dashboard and its data."
@@ -556,10 +556,10 @@ export default function SettingsPage() {
           defaultOpen={false}
             title={
               <span className="flex items-center gap-2">
-                <KeyRound className="size-4" /> Join token
+                <KeyRound className="size-4" /> Join tokens
               </span>
             }
-            subtitle="New devices use this token once to register. Each device then gets its own credential."
+            subtitle="How new devices register. Each device then gets its own credential. Use a temporary token for cards, drives and rebuilt disks."
             action={
               <Button
                 size="sm"
@@ -573,15 +573,16 @@ export default function SettingsPage() {
               </Button>
             }
         >
-          <div className="p-5">
+          <div className="p-5 pb-0">
+            <h3 className="mb-1 text-sm font-semibold">Permanent join token</h3>
+            <p className="mb-2 text-xs text-neutral-500">Used by the Add device command. Rotate it if it leaks; registered devices keep working.</p>
             <SecretBlock value={s.join_token} />
+          </div>
+          <div className="mt-2 border-t border-neutral-100">
+            <EnrolTokens />
           </div>
         </Collapsible>
         )}
-
-        <Collapsible id="enrol" defaultOpen={false} title={<span className="flex items-center gap-2"><KeyRound className="size-4" /> Enrolment tokens</span>} subtitle="Tokens that expire, can be used only a set number of times and can be revoked. Use these instead of the join token for cards, drives and rebuilt disks.">
-          <EnrolTokens />
-        </Collapsible>
 
         <Card>
           <CardHeader title="About" />

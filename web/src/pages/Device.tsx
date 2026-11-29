@@ -18,6 +18,7 @@ import Thermal from "../components/Thermal";
 import DevicePower from "../components/DevicePower";
 import ContainerIssues, { isContainerIssueText } from "../components/ContainerIssues";
 import HardwareMetrics, { CompareCard, PressureStats, availableGraphs, pressureSeries, type GraphKey } from "../components/HardwareMetrics";
+import { Pager, usePaged } from "../components/Pager";
 
 const ranges: { key: DeviceRange; long: string }[] = [
   { key: "1h", long: "the last hour" },
@@ -556,7 +557,8 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
 }
 
 function DeviceDeployments({ d }: { d: Device }) {
-  const deps = usePoll(() => api.deployments({ device: d.id }), 5000, [d.id]);
+  const deps = usePoll(() => api.deployments({ device: d.id, limit: 200 }), 5000, [d.id]);
+  const paged = usePaged(deps.data ?? [], "device-deployments", 10);
   const projects = usePoll(api.projects, 30000);
   const name = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "deleted project";
   return (
@@ -567,18 +569,20 @@ function DeviceDeployments({ d }: { d: Device }) {
         <p className="px-5 py-6 text-sm text-neutral-500">Nothing has been deployed to this device yet.</p>
       ) : (
         <div className="divide-y divide-neutral-100">
-          {deps.data.map((x) => (
+          {paged.items.map((x) => (
             <DeploymentRow key={x.id} d={x} title={name(x.project_id)} />
           ))}
         </div>
       )}
+      <Pager paged={paged} noun="Deployments" />
     </Card>
   );
 }
 
 function DeviceActivity({ d, limit = 200, bare }: { d: Device; limit?: number; bare?: boolean }) {
   const events = usePoll(() => api.events(d.id, limit), 5000, [d.id, limit]);
-  const body = !events.data ? <Loading /> : <EventList events={events.data} compact={bare} />;
+  const paged = usePaged(events.data ?? [], "device-activity", 25);
+  const body = !events.data ? <Loading /> : <><EventList events={bare ? events.data : paged.items} compact={bare} />{!bare && <Pager paged={paged} noun="Activity" />}</>;
   return bare ? body : <Card>{body}</Card>;
 }
 

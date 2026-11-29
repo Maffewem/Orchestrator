@@ -6,6 +6,7 @@ import { useMe } from "../components/auth";
 import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, Modal, PageHeader, inputClass, SecretInput } from "../components/ui";
 import { ago, usePoll } from "../lib";
 import { confirmDialog } from "../components/dialogs";
+import { Pager, usePaged } from "../components/Pager";
 
 const roleHelp: Record<Role, string> = {
   viewer: "Read-only: sees everything, changes nothing.",
@@ -17,6 +18,7 @@ export default function UsersPage() {
   useCrumbs([{ label: "Users" }]);
   const me = useMe();
   const users = usePoll(api.users, 0);
+  const paged = usePaged(users.data ?? [], "users");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [reset, setReset] = useState<User | null>(null);
@@ -43,7 +45,7 @@ export default function UsersPage() {
       <Card>
         <CardHeader title="Accounts" subtitle="The admin token keeps working as a fallback and is not listed here." />
         <ul className="divide-y divide-neutral-100">
-          {users.data.map((u) => (
+          {paged.items.map((u) => (
             <li key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-5">
               <div className="min-w-0 flex-1 basis-40">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -77,6 +79,7 @@ export default function UsersPage() {
             </li>
           ))}
         </ul>
+        <Pager paged={paged} noun="Accounts" />
         {users.data.length === 0 && <p className="p-5 text-sm text-neutral-500">No accounts yet. Sign out and create the first administrator.</p>}
       </Card>
       <dl className="mt-6 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">

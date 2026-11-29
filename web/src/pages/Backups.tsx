@@ -7,6 +7,7 @@ import { Badge, Button, Card, Empty, ErrorNote, Loading, PageHeader, Table, Td }
 import { ago, bytes, usePoll } from "../lib";
 import { confirmDialog } from "../components/dialogs";
 import { useCan } from "../components/auth";
+import { Pager, usePaged } from "../components/Pager";
 
 /** Says in words which device and folder the backup folder really is. */
 function where(s: BackupStorage) {
@@ -34,6 +35,7 @@ const tone = { pending: "info", complete: "ok", failed: "bad" } as const;
 export default function BackupsPage() {
   useCrumbs([{ label: "Backups" }]);
   const { data, error, reload } = usePoll(api.backups, 3000);
+  const paged = usePaged(data ?? [], "backups");
   const canOperate = useCan("operator");
   const isAdmin = useCan("admin");
   const storage = usePoll(() => (isAdmin ? api.backupStorage() : Promise.resolve(null)), 60000, [isAdmin]);
@@ -90,7 +92,7 @@ export default function BackupsPage() {
       ) : (
         <Card>
           <Table head={["Worker", "Device", "Stored at", "Status", "Size", "Taken", ""]}>
-            {data.map((b) => (
+            {paged.items.map((b) => (
               <tr key={b.id} className="hover:bg-neutral-50">
                 <Td>
                   <span className="flex items-center gap-1.5 font-medium">
@@ -131,6 +133,7 @@ export default function BackupsPage() {
               </tr>
             ))}
           </Table>
+          <Pager paged={paged} noun="Backups" />
         </Card>
       )}
     </>

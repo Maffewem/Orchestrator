@@ -6,7 +6,7 @@ import { useCrumbs } from "../components/Layout";
 import ContainerTable from "../components/ContainerTable";
 import { ImportContainers } from "../components/Adopt";
 import { useCan } from "../components/auth";
-import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
+import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, ChartTimes, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
 import { EventList } from "./Activity";
 import { DeploymentRow } from "./Projects";
 import { DeviceSummary } from "./Devices";
@@ -399,7 +399,9 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
   const hwHint = d.status !== "online" || !samples.data || hasHW ? null : agentHasHW
     ? "This device's kernel exposes no disk, network or power counters, so those graphs are not shown."
     : "Disk I/O, network, power and clock graphs need a newer agent. Update the agent from the Updates page to see them.";
+  const times = s.map((x) => Date.parse(x.time));
   return (
+    <ChartTimes.Provider value={times.every((t) => !isNaN(t)) ? times : null}>
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
         {hwHint && <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm text-neutral-600">{hwHint}</p>}
@@ -552,6 +554,7 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
         )}
       </div>
     </div>
+    </ChartTimes.Provider>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { copyText } from "../clipboard";
 import { Link, NavLink } from "react-router";
 import { AlertTriangle, Check, ChevronDown, CircleDashed, Eye, EyeOff, Loader2, Minus, RefreshCw, X } from "lucide-react";
@@ -422,7 +422,18 @@ export function CodeBlock({ code }: { code: string }) {
   );
 }
 
-/** Small dependency-free line chart for metric history. */
+/** Timestamps (ms) of the samples behind the charts below it, so every LineChart can label its X axis. Series shorter than the list are aligned to its end. */
+export const ChartTimes = createContext<number[] | null>(null);
+
+const hhmm = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+function timeLabel(t: number, spanMs: number): string {
+  const d = new Date(t);
+  if (spanMs <= 36 * 3600e3) return hhmm(d);
+  const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return spanMs <= 4 * 86400e3 ? `${day} ${hhmm(d)}` : day;
+}
+
+/** Small dependency-free line chart for metric history, with Y-axis values scaled to `max` and time labels along the X axis. */
 export function LineChart({
   series,
   height = 120,
@@ -430,38 +441,81 @@ export function LineChart({
   unit = "%",
   format,
   fill = true,
+  times,
 }: {
   series: { label: string; color: string; values: number[]; /** Shown in the legend instead of the formatted last value (for scaled series). */ shown?: string }[];
   height?: number;
   max?: number;
   unit?: string;
-  /** Formats the latest value in the legend; the default is two decimals plus the unit. */
+  /** Formats the latest value in the legend and the Y-axis labels; the default is the number plus the unit. */
   format?: (v: number) => string;
   /** Shade the area under each line; switch off when several lines overlap. */
   fill?: boolean;
+  /** Sample times in ms; defaults to the surrounding ChartTimes. */
+  times?: number[];
 }) {
+  const ctx = useContext(ChartTimes);
+  const allTimes = times ?? ctx;
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
   const w = 600;
   const n = Math.max(2, ...series.map((s) => s.values.length));
   const x = (i: number) => (i / (n - 1)) * w;
   const y = (v: number) => height - (Math.min(v, max) / max) * (height - 4) - 2;
+  const small = height < 100;
+  // Gridlines sit on the labelled values: the top is the scale maximum.
+  const fracs = small ? [1, 0] : [1, 0.75, 0.5, 0.25, 0];
+  const tick = (v: number) => (format ? format(v) : `${+v.toFixed(unit === "%" ? 0 : 1)}${unit}`);
+  const shownTimes = allTimes && allTimes.length >= n ? allTimes.slice(allTimes.length - n) : null;
+  const xCount = width < 360 ? 2 : width < 520 ? 3 : 5;
+  const xLabels = shownTimes
+    ? Array.from({ length: xCount }, (_, i) => shownTimes[Math.round((i / (xCount - 1)) * (shownTimes.length - 1))]).map((t) => timeLabel(t, shownTimes[shownTimes.length - 1] - shownTimes[0]))
+    : null;
   return (
     <div>
-      <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="h-28 w-full" role="img">
-        {[0.25, 0.5, 0.75].map((f) => (
-          <line key={f} x1={0} x2={w} y1={height * f} y2={height * f} stroke="#e5e5e5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-        ))}
-        {series.map((s) => {
-          if (s.values.length < 2) return null;
-          const offset = n - s.values.length;
-          const pts = s.values.map((v, i) => `${x(i + offset)},${y(v)}`).join(" ");
-          return (
-            <g key={s.label}>
-              {fill && <polygon points={`${x(offset)},${height} ${pts} ${x(n - 1)},${height}`} fill={s.color} opacity={0.08} />}
-              <polyline points={pts} fill="none" stroke={s.color} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-            </g>
-          );
-        })}
-      </svg>
+      <div className="flex gap-1.5">
+        <div className={cx("relative shrink-0 text-right text-[10px] leading-none text-neutral-500 tabular-nums", small ? "h-16" : "h-28")} style={{ minWidth: "3.25rem" }} aria-hidden>
+          {fracs.map((f) => (
+            <span key={f} className="absolute right-0 -translate-y-1/2 whitespace-nowrap" style={{ top: `${(y(f * max) / height) * 100}%` }}>
+              {tick(f * max)}
+            </span>
+          ))}
+        </div>
+        <div className="min-w-0 flex-1" ref={box}>
+          <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className={cx("w-full overflow-visible", small ? "h-16" : "h-28")} role="img">
+            {fracs.filter((f) => f > 0).map((f) => (
+              <line key={f} x1={0} x2={w} y1={y(f * max)} y2={y(f * max)} stroke="#e5e5e5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+            ))}
+            <line x1={0} x2={w} y1={y(0)} y2={y(0)} stroke="#d4d4d4" vectorEffect="non-scaling-stroke" />
+            {series.map((s) => {
+              if (s.values.length < 2) return null;
+              const offset = n - s.values.length;
+              const pts = s.values.map((v, i) => `${x(i + offset)},${y(v)}`).join(" ");
+              return (
+                <g key={s.label}>
+                  {fill && <polygon points={`${x(offset)},${y(0)} ${pts} ${x(n - 1)},${y(0)}`} fill={s.color} opacity={0.08} />}
+                  <polyline points={pts} fill="none" stroke={s.color} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+                </g>
+              );
+            })}
+          </svg>
+          {xLabels && (
+            <div className="mt-1 flex justify-between text-[10px] leading-none text-neutral-500 tabular-nums" aria-hidden>
+              {xLabels.map((l, i) => (
+                <span key={i}>{l}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
       <div className="mt-2 flex flex-wrap gap-4 text-xs text-neutral-600">
         {series.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1.5">

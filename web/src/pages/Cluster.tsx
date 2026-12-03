@@ -4,7 +4,7 @@ import { Network } from "lucide-react";
 import { api, ApiError, type ClusterPolicy, type ClusterView, type ReplicaInfo } from "../api";
 import { confirmDialog, confirmWithOption } from "../components/dialogs";
 import { useCrumbs } from "../components/Layout";
-import { Badge, Card, CardHeader, Empty, ErrorNote, Loading, PageHeader, Toggle, inputClass } from "../components/ui";
+import { Badge, Card, CardHeader, Empty, ErrorNote, Loading, PageHeader, PopMenu, Toggle, inputClass } from "../components/ui";
 import { ago, bytes, usePoll } from "../lib";
 import FailoverHistory from "../components/FailoverHistory";
 import ServerHA from "../components/ServerHA";
@@ -178,14 +178,11 @@ export default function ClusterPage() {
                           const free = devices.filter((d) => d.id !== w.device_id && !(p.replicas ?? []).includes(d.id));
                           if (free.length === 0) return null;
                           return (
-                            <details className="relative">
-                              <summary className="inline-flex cursor-pointer list-none items-center rounded-full border border-dashed border-neutral-300 px-2.5 py-0.5 text-neutral-600 hover:bg-neutral-50" title="Add a copy on another device">+</summary>
-                              <div className="absolute left-0 z-10 mt-1 min-w-40 rounded-md border border-neutral-200 bg-white p-1 shadow-md">
+                            <PopMenu title="Add a copy on another device" align="left" width={176} triggerClassName="inline-flex cursor-pointer items-center rounded-full border border-dashed border-neutral-300 px-2.5 py-0.5 text-neutral-600 hover:bg-neutral-50" trigger="+">
                                 {free.map((d) => (
-                                  <button key={d.id} type="button" className="block w-full rounded px-2 py-1 text-left hover:bg-neutral-100" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement).open = false; toggleReplica(w, d.id, d.name, true); }}>{d.name}</button>
+                                  <button key={d.id} type="button" className="block w-full rounded px-2 py-1 text-left hover:bg-neutral-100" onClick={() => { toggleReplica(w, d.id, d.name, true); }}>{d.name}</button>
                                 ))}
-                              </div>
-                            </details>
+                              </PopMenu>
                           );
                         })()}
                         <span className="cursor-help text-neutral-400" title={`Copies: each device added with + runs an extra, independent copy of ${w.name}, deployed together with the main one. Nothing is synced or moved, so the app must cope with several copies.`}>ⓘ</span>

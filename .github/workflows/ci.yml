@@ -68,3 +68,17 @@ jobs:
           file: Dockerfile.agent
           platforms: linux/amd64
           push: false
+
+  # The optional AI workspace image must keep building (nothing else depends on it).
+  workspace-image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: workspace
+          file: workspace/Dockerfile
+          platforms: linux/amd64
+          push: false

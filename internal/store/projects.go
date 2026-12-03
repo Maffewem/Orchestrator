@@ -96,6 +96,10 @@ type Runtime struct {
 	// MaxRetries caps restarts for the on-failure policy (0 = unlimited). MemoryMB is a hard memory limit (0 = none).
 	MaxRetries int `json:"max_retries,omitempty"`
 	MemoryMB   int `json:"memory_mb,omitempty"`
+	// CPUs limits the container to this many cores (0 = none). Privileged runs it in Docker's
+	// privileged mode, which is host-level access and so administrators only.
+	CPUs       float64 `json:"cpus,omitempty"`
+	Privileged bool    `json:"privileged,omitempty"`
 	// Volumes are "source:/path[:ro]" mounts (named volumes or host paths); Labels are extra container labels.
 	Volumes []string          `json:"volumes,omitempty"`
 	Labels  map[string]string `json:"labels,omitempty"`

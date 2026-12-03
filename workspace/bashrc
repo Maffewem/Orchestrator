@@ -1,0 +1,7 @@
+# Interactive shells opened from the dashboard attach to the tmux session.
+case $- in *i*) ;; *) return ;; esac
+export PATH="$PATH:$HOME/.local/bin"
+alias ll='ls -lah'
+if [ -z "${TMUX:-}" ] && command -v tmux >/dev/null && tmux has-session -t claude 2>/dev/null; then
+  exec tmux attach-session -t claude
+fi

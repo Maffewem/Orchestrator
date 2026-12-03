@@ -87,6 +87,11 @@ type identity struct {
 	Role string `json:"role"`
 	// Token is true for the legacy admin token, which always acts as an administrator.
 	Token bool `json:"token_login"`
+	// Key is true for an API key, which cannot manage keys, webhooks or accounts.
+	Key bool `json:"api_key,omitempty"`
+	// Workspace is the AI workspace an API key belongs to; such a key reaches only what that
+	// workspace created (see aiworkspace_scope.go). Empty for everyone else.
+	Workspace string `json:"-"`
 }
 
 const identityKey ctxKey = 100
@@ -102,6 +107,15 @@ func (s *Server) identify(ctx context.Context, tok string) *identity {
 		return nil
 	}
 	h := store.HashToken(tok)
+	if strings.HasPrefix(tok, store.KeyPrefix) {
+		if k, err := s.store.APIKeyByHash(ctx, h); err == nil {
+			if k.Role == store.RoleWorkspace {
+				return s.workspaceIdentity(ctx, k)
+			}
+			return &identity{Name: "key:" + k.Name, Role: k.Role, Key: true}
+		}
+		return nil
+	}
 	if subtle.ConstantTimeCompare([]byte(h), []byte(s.adminHash)) == 1 {
 		return &identity{Name: "admin token", Role: store.RoleAdmin, Token: true}
 	}
@@ -128,6 +142,7 @@ func routeRole(pattern string) string {
 		"PATCH /api/projects/{id}":                           true,
 		"POST /api/projects/{id}/deployments":                true,
 		"POST /api/projects/{id}/stack":                      true,
+		"PUT /api/projects/{id}/env":                         true,
 		"POST /api/deployments/{id}/retry":                   true,
 		"PUT /api/projects/{id}/domains/urls":                true,
 		"POST /api/projects/{id}/domains":                    true,
@@ -154,6 +169,9 @@ func routeRole(pattern string) string {
 		"GET /api/enrol-tokens":                   true,
 		"GET /api/images":                         true,
 		"GET /api/devices/{id}/boot":              true,
+		"GET /api/api-keys":                       true,
+		"GET /api/webhooks":                       true,
+		"GET /api/webhooks/{id}/deliveries":       true,
 		"GET /api/system/update":                  true,
 		"GET /api/github/repos":                   true,
 		"GET /api/server-backups":                 true,
@@ -174,7 +192,11 @@ func routeRole(pattern string) string {
 
 // authed requires at least the role the route is registered for.
 func (s *Server) authed(pattern string, h http.HandlerFunc) http.Handler {
-	need := routeRole(pattern)
+	return s.authedAs(pattern, routeRole(pattern), h)
+}
+
+// authedAs is authed with the role chosen by the caller instead of read from routeRole.
+func (s *Server) authedAs(pattern, need string, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := s.identify(r.Context(), bearer(r))
 		if id == nil {
@@ -184,6 +206,16 @@ func (s *Server) authed(pattern string, h http.HandlerFunc) http.Handler {
 		if store.RoleRank(id.Role) < store.RoleRank(need) {
 			writeError(w, http.StatusForbidden, fmt.Sprintf("your role (%s) can't do this; it needs %s", id.Role, need))
 			return
+		}
+		if id.Key && keyForbidden(pattern) {
+			writeError(w, http.StatusForbidden, "API keys can't manage keys, webhooks or accounts; sign in to the dashboard")
+			return
+		}
+		if id.Workspace != "" {
+			if msg := s.workspaceDenied(r, pattern, id); msg != "" {
+				writeError(w, http.StatusForbidden, msg)
+				return
+			}
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), identityKey, id)))
 	})

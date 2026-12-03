@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Archive, ArrowRightLeft, Cloud, Database, ShieldCheck, Github, Globe, KeyRound, Lock, Moon, Radar, Thermometer, HardDrive } from "lucide-react";
+import { Archive, ArrowRightLeft, Bot, Cloud, Database, ShieldCheck, Github, Globe, KeyRound, Lock, Moon, Radar, Thermometer, HardDrive } from "lucide-react";
 import { api, type Settings } from "../api";
 import { settingsSections, useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CardHeader, CodeBlock, ErrorNote, Field, Loading, PageHeader, inputClass, SecretInput } from "../components/ui";
@@ -10,6 +10,7 @@ import { getTheme, setTheme, type ThemeChoice } from "../theme";
 import { HTTPSSettings } from "../components/HTTPSSettings";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { SSOSettings } from "../components/SSOSettings";
+import { AIWorkspaceSetting } from "./aiworkspace/Setting";
 import { AgentAddresses } from "../components/AgentAddresses";
 import { MoveServerPanel } from "./MoveServer";
 import { ServerBackupsPanel } from "../components/ServerBackups";
@@ -233,6 +234,12 @@ export default function SettingsPage() {
             action={s.sso.github.enabled || s.sso.oidc.enabled ? <Badge tone="ok">On</Badge> : <Badge>Off</Badge>}
           >
             <ErrorBoundary inline><SSOSettings value={s.sso} onSaved={() => settings.reload()} /></ErrorBoundary>
+          </Collapsible>
+        )}
+        {vis("aiworkspace") && (
+          <Collapsible id="aiworkspace" defaultOpen={false} title={<span className="flex items-center gap-2"><Bot className="size-4" /> AI workspaces (Beta)</span>}
+            subtitle="A worker that runs Claude Code in tmux and manages other workers through its own limited key. Off by default.">
+            <ErrorBoundary inline><AIWorkspaceSetting /></ErrorBoundary>
           </Collapsible>
         )}
         {vis("github") && (

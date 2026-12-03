@@ -42,6 +42,9 @@ func hostAccessOf(src store.Source, rt store.Runtime) []string {
 			out = append(out, "Host folder mount "+v)
 		}
 	}
+	if rt.Privileged {
+		out = append(out, "Privileged mode")
+	}
 	if n := strings.TrimSpace(rt.Network); n == "host" || strings.HasPrefix(n, "container:") {
 		out = append(out, "Network mode "+n)
 	}

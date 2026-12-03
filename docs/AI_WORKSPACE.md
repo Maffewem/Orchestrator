@@ -1,0 +1,71 @@
+# AI workspaces (Beta)
+
+An AI workspace is a worker that runs [Claude Code](https://docs.claude.com/en/docs/claude-code) in a tmux session on one of your devices. You open its terminal from the dashboard, ask Claude to build something, and it creates and deploys other workers through a limited Orchestrator API key, so routing, backups, logs and metrics work for what it makes.
+
+It is **off by default** and self-contained: it can be switched off in Settings, or removed by reverting one pull request (see [Removing it](#removing-it)).
+
+## Turning it on
+
+Settings, then **AI workspaces (Beta)**, then the switch. Or set `ORCH_AI_WORKSPACE=1` on the server, which overrides the switch (`0` forces it off). While it is off, every `/api/ai-workspaces` and `/api/workspace` route answers 404, the sidebar entry is hidden, and workspace keys are refused.
+
+A device needs a current agent (it reports the `workspace` capability) to host one; update older agents from the Updates page.
+
+## What a workspace is
+
+* A normal image worker named after the workspace, running `ghcr.io/<owner>/orchestrator-workspace:<channel>` (Node, the `claude` CLI, git, tmux, the Docker CLI, jq and an `orch` helper; amd64 and arm64). It appears under Workers and has the usual logs, metrics, restart and backup controls.
+* Two named volumes, `<name>-workspace` (the work files) and `<name>-claude` (Claude's settings and sign-in), so a redeploy keeps everything.
+* A tmux session called `claude` that the entrypoint keeps alive. The dashboard terminal is the existing administrator-only shell, and the image's `.bashrc` attaches it to that session, so closing the tab never stops Claude.
+* Optionally a sidecar worker (`<name>-docker` or `<name>-dind`) on a private `orch-ws-<name>` bridge network, depending on the Docker access mode.
+
+## Credentials
+
+The create form takes either an Anthropic API key (`ANTHROPIC_API_KEY`) or a token from `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`, which uses your Claude subscription). It is stored like any other environment secret: encrypted at rest, never returned by the API, replaceable from Permissions. Interactive account sign-in inside the terminal also works and is kept in the `.claude` volume. Remote Control is not wired up (follow-up).
+
+## What the workspace can do: its own key
+
+Creating a workspace mints an API key with the internal role `workspace`. It acts as an **operator at most, never admin**, and is further limited to **projects the workspace created**:
+
+| Allowed | Notes |
+| --- | --- |
+| `GET /api/workspace/self`, `GET`/`POST /api/workspace/projects` | create projects on the workspace's own device only |
+| `GET`/`PATCH`/`DELETE /api/projects/{id}`, `GET`/`POST …/deployments`, `GET`/`PUT …/env`, `GET …/metrics`, deployment get/retry/rollback | only for projects it created; it cannot move one to another device |
+| `GET`/`POST /api/workspace/approvals` | ask an administrator to approve host-level options |
+
+Everything else is refused, including projects the workspace did not create, devices, settings, keys and webhooks. New routes are closed to workspaces until added to `workspaceRoutes`. Host-level options (host folder mounts, host networking, privileged mode, dedicated addresses, Compose, reserved labels) stay administrator-only: a workspace asks with `POST /api/workspace/approvals` and an administrator approves or denies it under the workspace's **Approvals** tab. Cloudflare projects cannot be created by a workspace at all.
+
+The key is delivered to the workspace as `ORCH_URL` and `ORCH_API_KEY`, and the `orch` command wraps it (`orch self`, `create`, `env`, `deploy`, `request-approval`, …).
+
+## Docker access modes
+
+| Mode | What it means |
+| --- | --- |
+| Orchestrator only (default) | No Docker access. |
+| Docker socket proxy | A `tecnativa/docker-socket-proxy` sidecar mounts the host socket read-only and exposes list/inspect/logs only. Turning on **writes** lets it create containers, which can mount any host folder, so it is equivalent to root. The proxy filters by API area, not by who owns a container. |
+| Sandboxed Docker-in-Docker | A privileged `docker:dind` sidecar with its own daemon. The workspace cannot see the host's containers; the sidecar itself is privileged. |
+| Full Docker socket | The host socket is mounted into the workspace: root on the device. Needs an explicit confirmation (typed `root` in the dashboard, `confirm_root` in the API). |
+
+CPU and memory limits apply to the workspace (and to the Docker-in-Docker sidecar). Mode, limits and credential can be changed later under **Permissions**, which redeploys the workspace.
+
+## Audit trail
+
+Each workspace has an **Activity** tab. Everything done with the workspace's key is recorded as actor `workspace` (and the global Activity log names it `workspace:<name>`); changes by people, including opening the terminal and approving or denying requests, are recorded under their name. The trail keeps the latest 1000 entries per workspace.
+
+## API additions
+
+Added for this feature and available to everyone: `GET`/`PUT /api/projects/{id}/env` (set and remove single variables, comments preserved, optional `redeploy`), request and response schemas for the main project, deployment, environment and workspace routes in `/api/openapi.json`, and the per-container `cpus` and `privileged` runtime settings (`privileged` is administrator-only).
+
+## Removing it
+
+**Switch off (reversible):** Settings, AI workspaces, off (or `ORCH_AI_WORKSPACE=0`). Workspace keys stop working at once. Running workspace containers are left alone.
+
+**Remove the feature:**
+
+1. In the dashboard, delete each workspace (AI workspaces, open one, Delete). This removes its containers and revokes its key. Its volumes and the projects it created remain, as ordinary workers.
+2. Revert the pull request that added the feature (`git revert -m 1 <merge commit>`), or delete `internal/server/aiworkspace*.go`, `internal/server/openapi_schemas.go`'s workspace entries, `internal/store/aiworkspace.go`, `web/src/pages/aiworkspace/`, `workspace/`, and the handful of hook lines listed in the pull request description.
+3. Optional clean-up: `DROP TABLE ai_workspaces, ai_workspace_resources, ai_workspace_approvals, ai_workspace_audit;` and remove the leftover `*-workspace` and `*-claude` volumes with `docker volume rm`.
+
+The migration is additive (four new tables, no changed columns), so an older server can open a newer database. A workspace key left behind (step 1 skipped) has the role `workspace`, which an older server ranks below viewer: it can do nothing.
+
+## Not tested live
+
+Nothing here has run against real Docker, an arm64 device, or the Claude CLI yet: container creation with `NanoCpus` and `Privileged`, the private network, the socket-proxy and Docker-in-Docker sidecars, tmux attach through the dashboard shell, the `docker.sock` group handling, and the workspace image build on arm64 (CI only builds amd64 on pull requests; the arm64 image is built on publish).

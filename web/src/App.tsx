@@ -20,10 +20,11 @@ import WorkerPage from "./pages/Worker";
 import ActivityPage from "./pages/Activity";
 import ClusterPage from "./pages/Cluster";
 import SettingsPage from "./pages/Settings";
+import MockAIWorkspace from "./pages/MockAIWorkspace";
 import { Empty } from "./components/ui";
 
 export default function App() {
-  const [token, setTok] = useState(getToken());
+  const [token, setTok] = useState(location.pathname.startsWith("/mock") ? "mock" : getToken());
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -36,6 +37,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (location.pathname.startsWith("/mock")) return setMe({ username: "matthew", role: "admin", token_login: false });
     if (!token) return setMe(null);
     // A transient failure must not leave the dashboard role-less (no Settings, no username),
     // so retry quietly and then show an error with a Retry button instead.
@@ -138,6 +140,7 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="account" element={<AccountPage />} />
+          <Route path="mock/:view" element={<MockAIWorkspace />} />
           <Route path="*" element={<Empty title="Page not found" />} />
         </Route>
       </Routes>

@@ -265,7 +265,7 @@ func specFor(p *store.Project, commit *store.Commit) (api.DeploySpec, error) {
 		Ports:   p.Runtime.Ports,
 		Env:     env,
 		Command: p.Runtime.Command,
-		Restart: restart, MaxRetries: p.Runtime.MaxRetries, MemoryMB: p.Runtime.MemoryMB,
+		Restart: restart, MaxRetries: p.Runtime.MaxRetries, MemoryMB: p.Runtime.MemoryMB, CPUs: p.Runtime.CPUs, Privileged: p.Runtime.Privileged,
 		Volumes: p.Runtime.Volumes,
 		Network: p.Runtime.Network,
 		Labels:  map[string]string{},

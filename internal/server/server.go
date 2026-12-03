@@ -378,6 +378,8 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/projects", s.handleListProjects)
 	admin("POST /api/projects", s.handleCreateProject)
 	admin("GET /api/projects/{id}", s.handleGetProject)
+	admin("GET /api/projects/{id}/env", s.handleGetProjectEnv)
+	admin("PUT /api/projects/{id}/env", s.handleSetProjectEnv)
 	admin("PATCH /api/projects/{id}", s.handleUpdateProject)
 	admin("DELETE /api/projects/{id}", s.handleDeleteProject)
 	admin("POST /api/projects/{id}/stack", s.handleStackAction)
@@ -509,6 +511,8 @@ func (s *Server) Handler() http.Handler {
 	admin("DELETE /api/webhooks/{id}", s.handleDeleteWebhook)
 	admin("POST /api/webhooks/{id}/test", s.handleTestWebhook)
 	admin("GET /api/webhooks/{id}/deliveries", s.handleListDeliveries)
+
+	s.registerAIWorkspace(mux) // optional feature; see aiworkspace.go
 
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	if s.cfg.DownloadsDir != "" {

@@ -1,10 +1,11 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Activity, Archive, Boxes, Plug, RefreshCw, ChevronRight, LayoutDashboard, Bell, LogOut, Menu, Monitor, Network, Moon, PanelLeft, Sun, UserRound, Rocket, Search, Server, Settings, Users, WifiOff, X } from "lucide-react";
+import { Activity, Archive, Bot, Boxes, Plug, RefreshCw, ChevronRight, LayoutDashboard, Bell, LogOut, Menu, Monitor, Network, Moon, PanelLeft, Sun, UserRound, Rocket, Search, Server, Settings, Users, WifiOff, X } from "lucide-react";
 import { api, type Device, type Me, type FleetContainer, type Project } from "../api";
 import { cx, usePoll, useStaleData } from "../lib";
 import { useMe } from "./auth";
 import { getTheme, setTheme, type ThemeChoice } from "../theme";
+import { useAIWorkspaceEnabled } from "../pages/aiworkspace/Setting";
 
 export type Crumb = { label: string; to?: string };
 
@@ -22,7 +23,7 @@ export function useCrumbs(crumbs: Crumb[]) {
   }, [key, set]);
 }
 
-type NavItem = { to: string; label: string; icon: typeof Server; end?: boolean; admin?: boolean };
+type NavItem = { to: string; label: string; icon: typeof Server; end?: boolean; admin?: boolean; ai?: boolean };
 
 // Grouped from most-used to least-used: what is running, where it runs, then administration.
 export const settingsSections = [
@@ -41,6 +42,7 @@ export const settingsSections = [
   ["mainserver", "Server migration"],
   ["join", "Join tokens"],
   ["agents", "Server connectivity"],
+  ["aiworkspace", "AI workspaces (Beta)"],
 ] as const;
 
 const navGroups: { title?: string; items: NavItem[] }[] = [
@@ -50,6 +52,7 @@ const navGroups: { title?: string; items: NavItem[] }[] = [
     items: [
       { to: "/projects", label: "Projects", icon: Rocket },
       { to: "/containers", label: "Workers", icon: Boxes },
+      { to: "/ai-workspaces", label: "AI workspaces (Beta)", icon: Bot, ai: true }, // shown only while the feature is on
     ],
   },
   {
@@ -177,6 +180,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
     return () => window.removeEventListener("keydown", key);
   }, []);
   const me = useMe();
+  const aiOn = useAIWorkspaceEnabled();
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname, loc.hash]);
 
@@ -188,7 +192,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
         </Link>
       </div>
       {navGroups.map((g) => {
-        const items = g.items.filter((n) => !n.admin || me?.role === "admin");
+        const items = g.items.filter((n) => (!n.admin || me?.role === "admin") && (!n.ai || aiOn));
         if (!items.length) return null;
         return (
           <div key={g.title ?? "top"} className="mb-3">
@@ -584,7 +588,7 @@ function CommandPalette({ onClose, admin }: { onClose: () => void; admin: boolea
     Promise.all([api.containers().catch(() => []), api.devices().catch(() => []), api.projects().catch(() => [])]).then(([containers, devices, projects]) => setData({ containers, devices, projects }));
   }, []);
   const all: Hit[] = [
-    ...navGroups.flatMap((g) => g.items).filter((n) => !n.admin || admin).map((n) => ({ label: n.label, hint: "Page", to: n.to })),
+    ...navGroups.flatMap((g) => g.items).filter((n) => (!n.admin || admin) && !n.ai).map((n) => ({ label: n.label, hint: "Page", to: n.to })),
     { label: "My account", hint: "Page", to: "/account" },
     ...data.projects.map((p) => ({ label: p.name, hint: "Project", to: `/projects/${p.id}` })),
     ...data.containers.map((c) => ({ label: c.name, hint: `Worker on ${c.device_name}`, to: `/workers/${c.device_id}/${encodeURIComponent(c.name)}` })),

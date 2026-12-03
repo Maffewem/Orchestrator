@@ -29,6 +29,11 @@ jobs:
           - image: orchestrator-agent
             file: Dockerfile.agent
             platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6
+          # Optional AI workspace image (docs/AI_WORKSPACE.md). Nothing uses it unless the feature is on.
+          - image: orchestrator-workspace
+            file: workspace/Dockerfile
+            context: workspace
+            platforms: linux/amd64,linux/arm64
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -60,7 +65,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
       - uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context || '.' }}
           file: ${{ matrix.file }}
           platforms: ${{ matrix.platforms }}
           push: true

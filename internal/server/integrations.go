@@ -426,6 +426,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		if len(params) > 0 {
 			op["parameters"] = params
 		}
+		applyRouteDoc(op, ri.Pattern)
 		if paths[path] == nil {
 			paths[path] = map[string]any{}
 		}
@@ -440,7 +441,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		},
 		"servers":    []map[string]string{{"url": "/"}},
 		"security":   []map[string][]string{{"bearerAuth": {}}},
-		"components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]string{"type": "http", "scheme": "bearer"}}},
+		"components": map[string]any{"securitySchemes": map[string]any{"bearerAuth": map[string]string{"type": "http", "scheme": "bearer"}}, "schemas": openAPISchemas()},
 		"paths":      paths,
 	})
 }

@@ -153,6 +153,7 @@ const (
 	CapThermal          = "thermal"            // fan control and thermal protection (thermal.go)
 	CapDisks            = "disks"              // disk.list/format/partition/mount/unmount and share.mount/unmount
 	CapLimits           = "limits"             // container.update, and DeploySpec.MaxRetries / MemoryMB
+	CapWorkspace        = "workspace"          // DeploySpec.CPUs and Privileged, and private orch-ws-* networks (AI workspaces)
 	CapImages           = "images"             // image.flash, boot.get and boot.set (gold images, Raspberry Pi boot order)
 	CapFence            = "fence"              // refuses servers whose epoch is lower than one it has seen, and reports them
 	CapStats            = "stats"              // sends per-container StatsReport with heartbeats, and proxy metrics
@@ -737,6 +738,10 @@ type DeploySpec struct {
 	MaxRetries int `json:"max_retries,omitempty"`
 	// MemoryMB is a hard memory limit in MiB (swap is limited to the same); 0 means no limit.
 	MemoryMB int `json:"memory_mb,omitempty"`
+	// CPUs limits the container to this many CPU cores (fractions allowed); 0 means no limit.
+	CPUs float64 `json:"cpus,omitempty"`
+	// Privileged runs the container in Docker's privileged mode. Only administrators can ask for it.
+	Privileged bool `json:"privileged,omitempty"`
 	// Build, when set, builds Image on the device instead of pulling it.
 	Build *BuildSpec `json:"build,omitempty"`
 	// Labels are added to the container.

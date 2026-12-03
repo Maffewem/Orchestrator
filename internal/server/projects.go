@@ -367,6 +367,9 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 	if in.Runtime.Restart != "on-failure" {
 		in.Runtime.MaxRetries = 0
 	}
+	if in.Runtime.CPUs < 0 || in.Runtime.CPUs > 256 {
+		return errors.New("the CPU limit must be between 0 (none) and 256 cores")
+	}
 	if in.Runtime.MemoryMB < 0 || in.Runtime.MemoryMB > 4<<20 {
 		return errors.New("memory limit should be a positive number of MiB, or 0 for no limit")
 	}

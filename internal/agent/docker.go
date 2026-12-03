@@ -604,10 +604,19 @@ func (d *Docker) CreateOn(ctx context.Context, name string, spec api.DeploySpec,
 		host["Memory"] = int64(spec.MemoryMB) << 20
 		host["MemorySwap"] = int64(spec.MemoryMB) << 20 // no swap, so the limit is real
 	}
+	if spec.CPUs > 0 {
+		host["NanoCpus"] = int64(spec.CPUs * 1e9)
+	}
+	if spec.Privileged {
+		host["Privileged"] = true
+	}
 	if len(spec.Volumes) > 0 {
 		host["Binds"] = spec.Volumes
 	}
 	if spec.Network != "" {
+		if err := d.ensurePrivateNetwork(ctx, spec.Network); err != nil {
+			return "", err
+		}
 		host["NetworkMode"] = spec.Network
 	}
 	var netCfg map[string]any
@@ -638,6 +647,25 @@ func (d *Docker) CreateOn(ctx context.Context, name string, spec api.DeploySpec,
 	}
 	err := d.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, &out)
 	return out.ID, err
+}
+
+// privateNetworkPrefix names the user-defined bridge networks Orchestrator creates for features
+// that need containers to reach each other by name (an AI workspace and its Docker sidecar).
+const privateNetworkPrefix = "orch-ws-"
+
+// ensurePrivateNetwork creates a private bridge network when the container asks for one that does not
+// exist yet. Other network names are left to Docker, which reports a missing one itself.
+func (d *Docker) ensurePrivateNetwork(ctx context.Context, name string) error {
+	if !strings.HasPrefix(name, privateNetworkPrefix) {
+		return nil
+	}
+	err := d.call(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, nil, nil)
+	if err == nil || !isStatus(err, http.StatusNotFound) {
+		return err
+	}
+	return d.call(ctx, http.MethodPost, "/networks/create", nil, map[string]any{
+		"Name": name, "Driver": "bridge", "Labels": map[string]string{"orchestrator.managed": "true"},
+	}, nil)
 }
 
 // waitRunning reports whether a container is still running after settle.

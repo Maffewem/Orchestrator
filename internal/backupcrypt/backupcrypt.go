@@ -1,6 +1,9 @@
 // Package backupcrypt password-protects backup archives.
 //
-// File layout: "ORCHBK01", a 4-byte PBKDF2 iteration count, a 16-byte random salt, then
+// File layout (current, "ORCHBK02"): the magic, a 4-byte Argon2id memory cost in KiB, a 4-byte
+// Argon2id pass count, a 16-byte random salt, then the chunks below. Files written before
+// that ("ORCHBK01") have a 4-byte PBKDF2-SHA256 iteration count in place of the two Argon2id
+// fields; they can still be read but are never written. Chunk layout:
 // chunks of up to 64 KiB of plaintext, each sealed with AES-256-GCM and stored as a 4-byte
 // ciphertext length followed by the ciphertext. The key comes from the password and the
 // file's own salt, so every file has its own key and a counter is a safe nonce. The last
@@ -19,16 +22,28 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
-	magic     = "ORCHBK01"
+	magic     = "ORCHBK02"
+	magicV1   = "ORCHBK01"
 	chunkSize = 64 << 10
 	saltSize  = 16
-	headerLen = len(magic) + 4 + saltSize
+	headerLen = len(magic) + 4 + 4 + saltSize
+	headerV1  = len(magicV1) + 4 + saltSize
 )
 
-// Iterations is the PBKDF2 cost for new files; tests lower it. Each file records its own.
+// Argon2id cost for new files (RFC 9106 second recommended option). Each file records its own,
+// so these can change without breaking old backups. Tests lower them.
+var (
+	Argon2MemoryKiB uint32 = 64 << 10
+	Argon2Passes    uint32 = 3
+)
+
+// Iterations is the legacy PBKDF2 cost. It is no longer used for new files and is kept only so
+// existing callers still compile.
 var Iterations = 600_000
 
 var (
@@ -37,11 +52,20 @@ var (
 	ErrNotEncrypted  = errors.New("not a password-protected backup")
 )
 
-func newAEAD(password string, salt []byte, iter int) (cipher.AEAD, error) {
+func newAEAD(password string, salt []byte, memKiB, passes uint32) (cipher.AEAD, error) {
+	key := argon2.IDKey([]byte(password), salt, passes, memKiB, 4, 32)
+	return aeadFromKey(key)
+}
+
+func newAEADv1(password string, salt []byte, iter int) (cipher.AEAD, error) {
 	key, err := pbkdf2.Key(sha256.New, password, salt, iter, 32)
 	if err != nil {
 		return nil, err
 	}
+	return aeadFromKey(key)
+}
+
+func aeadFromKey(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -56,7 +80,9 @@ func nonce(counter uint64) []byte {
 }
 
 // IsEncrypted reports whether data starts like a protected backup.
-func IsEncrypted(prefix []byte) bool { return bytes.HasPrefix(prefix, []byte(magic)) }
+func IsEncrypted(prefix []byte) bool {
+	return bytes.HasPrefix(prefix, []byte(magic)) || bytes.HasPrefix(prefix, []byte(magicV1))
+}
 
 type writer struct {
 	w       io.Writer
@@ -72,13 +98,14 @@ func NewWriter(w io.Writer, password string) (io.WriteCloser, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
-	aead, err := newAEAD(password, salt, Iterations)
+	aead, err := newAEAD(password, salt, Argon2MemoryKiB, Argon2Passes)
 	if err != nil {
 		return nil, err
 	}
 	hdr := make([]byte, 0, headerLen)
 	hdr = append(hdr, magic...)
-	hdr = binary.BigEndian.AppendUint32(hdr, uint32(Iterations))
+	hdr = binary.BigEndian.AppendUint32(hdr, Argon2MemoryKiB)
+	hdr = binary.BigEndian.AppendUint32(hdr, Argon2Passes)
 	hdr = append(hdr, salt...)
 	if _, err := w.Write(hdr); err != nil {
 		return nil, err
@@ -146,17 +173,37 @@ type reader struct {
 // password is reported here, before the caller has sent anything to anyone.
 func NewReader(r io.Reader, password string) (io.Reader, error) {
 	br := bufio.NewReaderSize(r, chunkSize+64)
-	hdr := make([]byte, headerLen)
-	if _, err := io.ReadFull(br, hdr); err != nil || !IsEncrypted(hdr) {
+	head := make([]byte, len(magic))
+	if _, err := io.ReadFull(br, head); err != nil || !IsEncrypted(head) {
 		return nil, ErrNotEncrypted
 	}
-	iter := int(binary.BigEndian.Uint32(hdr[len(magic):]))
-	if iter < 1000 || iter > 10_000_000 {
-		return nil, ErrCorrupt
-	}
-	aead, err := newAEAD(password, hdr[len(magic)+4:], iter)
-	if err != nil {
-		return nil, err
+	var aead cipher.AEAD
+	if string(head) == magicV1 {
+		rest := make([]byte, headerV1-len(magicV1))
+		if _, err := io.ReadFull(br, rest); err != nil {
+			return nil, ErrNotEncrypted
+		}
+		iter := int(binary.BigEndian.Uint32(rest))
+		if iter < 1000 || iter > 10_000_000 {
+			return nil, ErrCorrupt
+		}
+		var err error
+		if aead, err = newAEADv1(password, rest[4:], iter); err != nil {
+			return nil, err
+		}
+	} else {
+		rest := make([]byte, headerLen-len(magic))
+		if _, err := io.ReadFull(br, rest); err != nil {
+			return nil, ErrNotEncrypted
+		}
+		mem, passes := binary.BigEndian.Uint32(rest), binary.BigEndian.Uint32(rest[4:])
+		if mem < 8*4 || mem > 1<<20 || passes < 1 || passes > 20 {
+			return nil, ErrCorrupt
+		}
+		var err error
+		if aead, err = newAEAD(password, rest[8:], mem, passes); err != nil {
+			return nil, err
+		}
 	}
 	d := &reader{r: br, aead: aead}
 	if err := d.next(); err != nil {

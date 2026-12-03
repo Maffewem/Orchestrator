@@ -138,7 +138,7 @@ func (s *Server) applyHTTPS(cfg HTTPSConfig) error {
 			return err
 		}
 		leaf = l
-		tlsConf = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
+		tlsConf = hardenTLS(&tls.Config{Certificates: []tls.Certificate{pair}})
 	case "auto":
 		if cfg.Host == "" || strings.ContainsAny(cfg.Host, "/: ") {
 			return errors.New("enter the hostname the dashboard is reached at, such as orch.example.com")
@@ -152,13 +152,13 @@ func (s *Server) applyHTTPS(cfg HTTPSConfig) error {
 			dctx, dcancel := context.WithCancel(context.Background())
 			cancelDNS = dcancel
 			go dm.run(dctx)
-			tlsConf = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: dm.getCertificate}
+			tlsConf = hardenTLS(&tls.Config{GetCertificate: dm.getCertificate})
 			dnsMgr = dm
 			break
 		}
 		m := &autocert.Manager{Prompt: autocert.AcceptTOS, HostPolicy: autocert.HostWhitelist(cfg.Host), Cache: autocert.DirCache(dir)}
 		tlsConf = m.TLSConfig()
-		tlsConf.MinVersion = tls.VersionTLS12
+		hardenTLS(tlsConf)
 	default:
 		return errors.New("unknown HTTPS mode")
 	}

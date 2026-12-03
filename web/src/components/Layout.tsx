@@ -1,6 +1,6 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { Activity, Archive, Boxes, RefreshCw, ChevronRight, LayoutDashboard, Bell, LogOut, Menu, Monitor, Network, Moon, PanelLeft, Sun, UserRound, Rocket, Search, Server, Settings, Users, WifiOff, X } from "lucide-react";
+import { Activity, Archive, Boxes, Plug, RefreshCw, ChevronRight, LayoutDashboard, Bell, LogOut, Menu, Monitor, Network, Moon, PanelLeft, Sun, UserRound, Rocket, Search, Server, Settings, Users, WifiOff, X } from "lucide-react";
 import { api, type Device, type Me, type FleetContainer, type Project } from "../api";
 import { cx, usePoll, useStaleData } from "../lib";
 import { useMe } from "./auth";
@@ -66,6 +66,7 @@ const navGroups: { title?: string; items: NavItem[] }[] = [
     title: "Admin",
     items: [
       { to: "/users", label: "Users", icon: Users, admin: true },
+      { to: "/api", label: "API & webhooks", icon: Plug, admin: true },
       { to: "/settings", label: "Settings", icon: Settings, admin: true },
     ],
   },

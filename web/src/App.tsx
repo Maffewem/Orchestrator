@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler, type Me } from "./api";
 import { MeProvider } from "./components/auth";
+import ApiPage from "./pages/Api";
 import UsersPage from "./pages/Users";
 import AccountPage from "./pages/Account";
 import Layout from "./components/Layout";
@@ -138,6 +139,7 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="account" element={<AccountPage />} />
+          <Route path="api" element={<ApiPage />} />
           <Route path="*" element={<Empty title="Page not found" />} />
         </Route>
       </Routes>

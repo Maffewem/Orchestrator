@@ -1,7 +1,7 @@
 // THROWAWAY MOCK-UP: not part of the product. Static data only.
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { AlertTriangle, Bot, Box, Check, Container, FolderGit2, ShieldAlert, ShieldCheck, Terminal, Trash2, HardDrive } from "lucide-react";
+import { AlertTriangle, Archive, Bell, Bot, History, PauseCircle, Smartphone, Box, Check, Container, FolderGit2, ShieldAlert, ShieldCheck, Terminal, Trash2, HardDrive } from "lucide-react";
 import { Badge, Button, Card, CardHeader, Field, Modal, PageHeader, SecretInput, Table, Td, Tabs, Toggle, inputClass } from "../components/ui";
 import { cx } from "../lib";
 import { useCrumbs } from "../components/Layout";
@@ -58,16 +58,66 @@ function WorkerHeader({ tab }: { tab: string }) {
         actions={<><Button>Restart</Button><Button variant="danger">Stop</Button></>} />
       <div className="mb-6"><Tabs items={[
         { to: "/mock/overview", label: "Overview" }, { to: "/mock/terminal", label: "Open terminal" },
-        { to: "/mock/permissions", label: "Permissions" }, { to: "/mock/projects", label: "Created projects" },
-        { to: "/mock/settings", label: "Settings" }]} /></div>
+        { to: "/mock/permissions", label: "Permissions" }, { to: "/mock/projects", label: "Created projects (2)" },
+        { to: "/mock/activity", label: "Activity" }, { to: "/mock/notifications", label: "Notifications" }, { to: "/mock/settings", label: "Limits & backup" }]} /></div>
       <span className="hidden">{tab}</span>
     </>
+  );
+}
+
+function Limits({ compact }: { compact?: boolean }) {
+  const devs = [["CM5", true], ["cm4", true], ["Claude (server Pi)", false], ["Portainer VM", false]] as const;
+  return (
+    <div className="space-y-5">
+      <div><p className="text-sm font-medium">Allowed devices</p><p className="mb-2 text-xs text-neutral-500">Where this workspace may deploy projects. Everything else is invisible to it.</p>
+        <div className="flex flex-wrap gap-2">{devs.map(([d, on]) => <span key={d} className={cx("inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm", on ? "border-primary bg-blue-50 text-primary" : "border-neutral-200 text-neutral-500")}>{on ? <Check className="size-3.5" /> : <span className="text-xs">＋</span>}{d}</span>)}</div></div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Max projects created"><input className={inputClass} defaultValue="10" /></Field>
+        <Field label="Monthly token budget" hint="Pauses at the limit. 41% used."><select className={inputClass}><option>5M tokens</option></select></Field>
+        <Field label="Max concurrent builds"><input className={inputClass} defaultValue="1" /></Field>
+      </div>
+      <div className="flex items-center justify-between gap-6"><div><p className="text-sm font-semibold flex items-center gap-2"><Archive className="size-4" />Back up workspace</p><p className="text-xs text-neutral-500">Home folder, repos and tmux history, included in scheduled backups. Credentials are excluded.</p></div><Toggle checked onChange={() => {}} label="Backup" /></div>
+      {!compact && <div className="rounded-lg border border-red-200 bg-red-50 p-4"><p className="flex items-center gap-2 text-sm font-semibold"><PauseCircle className="size-4 text-bad" />Pause workspace</p>
+        <p className="mt-1 text-xs text-neutral-600">Instantly stops Claude and freezes its API access. Projects it created keep running.</p><Button className="mt-3" variant="danger">Pause now</Button></div>}
+    </div>
+  );
+}
+
+function SettingsView() { return <Card><CardHeader title="Limits, scope and backup" subtitle="Applies to claude-workspace only." /><div className="p-5"><Limits /></div></Card>; }
+
+const LOG = [
+  ["00:12", "Claude", "orch project create notes-api --device CM5", "Done", "ok", "Roll back"],
+  ["00:12", "Claude", "Host mount /mnt/ssd/notes → notes-api", "Awaiting approval", "warn", ""],
+  ["00:09", "You", "Approved: publish port 20134 for pdf-worker", "Approved", "ok", ""],
+  ["00:03", "Claude", "Delete project scratch-test", "Awaiting approval", "warn", ""],
+  ["23:58", "You", "Denied: docker.sock mount for pdf-worker", "Denied", "bad", ""],
+  ["23:51", "Claude", "orch project create landing-page --device cm4", "Done", "ok", "Roll back"],
+] as const;
+
+function ActivityView() {
+  return <Card><CardHeader title="Activity trail" subtitle="Every command Claude ran and every approval, newest first." action={<Button size="sm">Export</Button>} />
+    <Table head={["Time", "Who", "Action", "Result", ""]}>{LOG.map((r, i) => <tr key={i}><Td>{r[0]}</Td><Td>{r[1]}</Td><Td className="font-mono text-xs">{r[2]}</Td><Td><Badge tone={r[4] as any}>{r[3]}</Badge></Td><Td>{r[5] && <Button size="sm" variant="ghost" icon={<History className="size-3.5" />}>{r[5]}</Button>}</Td></tr>)}</Table></Card>;
+}
+
+function NotifyView() {
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <Card><CardHeader title="Dashboard bell" subtitle="Pending requests appear here and on the Created projects tab." />
+        <div className="divide-y divide-neutral-200">{[["Host mount for notes-api", "claude-workspace · 2 min ago"], ["Delete project scratch-test", "claude-workspace · 9 min ago"]].map(([t, m]) => <div key={t} className="flex items-center gap-3 p-4"><Bell className="size-4 text-warn" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{t}</p><p className="text-xs text-neutral-500">{m}</p></div><Button size="sm" variant="primary">Review</Button></div>)}</div></Card>
+      <Card><CardHeader title="Push to Claude app" subtitle="Approve or deny from your phone's lock screen." />
+        <div className="p-5"><div className="mx-auto max-w-xs rounded-3xl border-4 border-neutral-300 bg-neutral-100 p-4">
+          <p className="mb-3 flex items-center gap-1 text-xs text-neutral-500"><Smartphone className="size-3.5" />Fri 00:12</p>
+          <div className="rounded-2xl bg-white p-3 shadow"><p className="text-xs text-neutral-500">Claude · Orchestrator</p><p className="mt-1 text-sm font-semibold">claude-workspace needs approval</p><p className="text-sm">Mount /mnt/ssd/notes (read-write) into notes-api on CM5.</p>
+            <div className="mt-3 flex gap-2"><Button size="sm">Deny</Button><Button size="sm" variant="primary">Approve</Button></div></div></div></div></Card>
+      <div className="lg:col-span-2"><Card><CardHeader title="Notification settings" /><div className="space-y-4 p-5">{[["Push to Claude app", true], ["Bell and email digest", true], ["Auto-expire requests after 30 minutes", true]].map(([l, v]) => <div key={l as string} className="flex items-center justify-between"><span className="text-sm">{l}</span><Toggle checked={v as boolean} onChange={() => {}} label={l as string} /></div>)}</div></Card></div>
+    </div>
   );
 }
 
 function NewForm() {
   const [mode, setMode] = useState("proxy");
   const [kind, setKind] = useState("ai");
+  const [auth, setAuth] = useState("acct");
   return (
     <>
       <PageHeader back={{ to: "/projects", label: "Projects" }} title="Create project" description="Choose what kind of worker to run." />
@@ -83,11 +133,15 @@ function NewForm() {
         <div className="grid gap-5 p-5 sm:grid-cols-2">
           <Field label="Name"><input className={inputClass} defaultValue="claude-workspace" /></Field>
           <Field label="Device" hint="Where the workspace runs. Projects it creates can target any device."><select className={inputClass}><option>CM5 · 192.168.0.125 · arm64 · 8 GB</option><option>cm4 · 192.168.0.189</option></select></Field>
-          <Field label="Claude credential" hint="Stored as an encrypted secret. Never shown again or passed to projects it creates."><SecretInput className={inputClass} defaultValue="sk-ant-api03-xxxxxxxxxxxxxxxx" /></Field>
+          <Field as="div" label="Claude credential" hint={auth === "acct" ? "Opens a sign-in link. Sessions also appear in the Claude desktop and mobile apps (Remote Control). Token stored encrypted." : "Stored as an encrypted secret. Never shown again or passed to projects it creates."}>
+            <div className="mb-2 inline-flex rounded-lg border border-neutral-200 bg-neutral-100 p-1 text-sm">
+              {[["acct", "Sign in with Claude account"], ["key", "API key"]].map(([k, l]) => <button key={k} type="button" onClick={() => setAuth(k)} className={cx("rounded-md px-3 py-1.5", auth === k ? "border border-neutral-200 bg-white font-medium shadow-sm" : "text-neutral-600")}>{l}</button>)}</div>
+            {auth === "key" ? <SecretInput className={inputClass} defaultValue="sk-ant-api03-xxxxxxxxxxxxxxxx" /> : <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm"><Check className="size-4 text-ok" />Signed in as matthew · Max plan <Button size="sm" className="ml-auto">Re-authenticate</Button></div>}</Field>
           <Field label="Model"><select className={inputClass}><option>Default (latest)</option></select></Field>
           <Field label="CPU limit"><select className={inputClass}><option>2 cores</option></select></Field>
           <Field label="Memory limit"><select className={inputClass}><option>2 GB</option></select></Field>
         </div>
+        <div className="border-t border-neutral-200 p-5"><Limits compact /></div>
         <div className="border-t border-neutral-200 p-5">
           <p className="mb-3 text-sm font-medium">Permission mode</p>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -188,8 +242,11 @@ export default function MockAIWorkspace() {
       {view === "terminal" && <Terminal_ />}
       {view === "permissions" && <Permissions />}
       {view === "projects" && <Created />}
+      {view === "activity" && <ActivityView />}
+      {view === "notifications" && <NotifyView />}
+      {view === "settings" && <SettingsView />}
       {view === "approve" && <><Created /></>}
-      {!["terminal", "permissions", "projects", "approve"].includes(view) && <Card><div className="p-5 text-sm text-neutral-500">Not part of this mock-up. <Link to="/mock/terminal" className="underline">Open terminal</Link></div></Card>}
+      {!["terminal", "permissions", "projects", "approve", "activity", "notifications", "settings"].includes(view) && <Card><div className="p-5 text-sm text-neutral-500">Not part of this mock-up. <Link to="/mock/terminal" className="underline">Open terminal</Link></div></Card>}
     </>
   );
 }

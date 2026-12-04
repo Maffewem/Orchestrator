@@ -160,6 +160,9 @@ type wsView struct {
 	Projects  int            `json:"projects"`
 	Pending   int            `json:"pending_approvals"`
 	Container string         `json:"container,omitempty"`
+	// ContainerID is the workspace container's current ID on its device (empty when it does not
+	// exist yet); the dashboard needs it to start, stop and restart the workspace.
+	ContainerID string `json:"container_id,omitempty"`
 }
 
 func (s *Server) wsView(ctx context.Context, w *store.AIWorkspace) wsView {
@@ -183,7 +186,7 @@ func (s *Server) wsView(ctx context.Context, w *store.AIWorkspace) wsView {
 			v.State = "stopped"
 			for _, c := range d.Containers {
 				if c.Name == v.Container {
-					v.State = c.State
+					v.State, v.ContainerID = c.State, c.ID
 				}
 			}
 		}

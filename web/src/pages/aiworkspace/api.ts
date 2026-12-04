@@ -27,6 +27,7 @@ export interface Workspace {
   projects: number;
   pending_approvals: number;
   container?: string;
+  container_id?: string;
 }
 
 export interface WSStatus {

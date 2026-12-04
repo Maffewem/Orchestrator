@@ -46,6 +46,21 @@ The key is delivered to the workspace as `ORCH_URL` and `ORCH_API_KEY`, and the 
 
 CPU and memory limits apply to the workspace (and to the Docker-in-Docker sidecar). Mode, limits and credential can be changed later under **Permissions**, which redeploys the workspace.
 
+## Clustering
+
+An AI workspace is an ordinary worker, so it can use the [cluster](CLUSTER.md) features. Under the workspace's **Permissions** tab, **Clustering** sets:
+
+* **Allowed devices.** Where the workspace may fail over to, and the placement rule for projects it creates: `POST /api/workspace/projects` accepts a `device_id` on the workspace's own device or any allowed device (it is refused elsewhere, as before). With the list empty nothing changes.
+* **Fail over.** Applies a failover policy to the workspace and to every project it creates (new ones included). It only acts while failover is also switched on for the server on the Cluster page. The workspace is moved with the usual migration: the newest server backup of its two volumes is restored on the new device. Fail back is never applied to a workspace.
+* **Fail over even with no backup.** Otherwise a workspace with no backup stays where it is. Starting empty means Claude's sign-in and files are gone.
+* **Replicate projects.** Each project the workspace creates gets an independent copy on every other allowed device, as for any worker (see Replicas in the cluster docs). The workspace itself is never replicated.
+
+After a move the server updates the workspace record and moves its Docker sidecar to the new device, and the entrypoint starts Claude with `claude --continue`, so the last conversation resumes when the `.claude` volume came back from a backup (a fresh start otherwise). The **Cluster** page lists every workspace with its device, limits, failover state and the CPU and memory reserved per device.
+
+Limits, stated plainly: a running Claude session cannot migrate, so a failover restarts it; data written after the last backup is lost, so back workspaces up on a schedule; Docker socket, proxy and Docker-in-Docker access are per device, so containers started inside a sandbox stay behind; copies of projects are not synced and have no public route; the shared Cloudflare tunnel token across nodes is not built. All of this is untested live.
+
+Removal: the clustering code is `internal/server/aiworkspace_cluster.go`, `web/src/pages/aiworkspace/ClusterCard.tsx` and a few hook lines (the `cluster` section of the workspace config, the placement check in `handleWorkspaceCreateProject`, `syncWorkspacePlacement` in the cluster sweep and the Cluster page section). Policies already written stay as ordinary per-worker cluster settings.
+
 ## Audit trail
 
 Each workspace has an **Activity** tab. Everything done with the workspace's key is recorded as actor `workspace` (and the global Activity log names it `workspace:<name>`); changes by people, including opening the terminal and approving or denying requests, are recorded under their name. The trail keeps the latest 1000 entries per workspace.

@@ -1442,6 +1442,8 @@ export interface DeviceCapacity {
   reasons?: string[];
 }
 export interface ClusterView {
+  /** AI workspaces, present only while that feature is on. */
+  workspaces?: import("./pages/aiworkspace/api").ClusterWorkspaces;
   config: { enabled: boolean; grace_seconds: number };
   capacity: { enabled: boolean; survives_one: boolean; devices: DeviceCapacity[] };
   workers: {

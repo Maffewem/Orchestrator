@@ -80,6 +80,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("GET /api/ai-workspaces/{id}", store.RoleViewer, on(s.handleGetAIWorkspace))
 	reg("PATCH /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleUpdateAIWorkspace))
 	reg("DELETE /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleDeleteAIWorkspace))
+	reg("PUT /api/ai-workspaces/{id}/cluster", store.RoleAdmin, on(s.handleSetWorkspaceCluster))
 	reg("POST /api/ai-workspaces/{id}/terminal", store.RoleAdmin, on(s.handleAIWorkspaceTerminal))
 	reg("GET /api/ai-workspaces/{id}/audit", store.RoleViewer, on(s.handleAIWorkspaceAudit))
 	reg("GET /api/ai-workspaces/{id}/approvals", store.RoleViewer, on(s.handleListAIApprovals))

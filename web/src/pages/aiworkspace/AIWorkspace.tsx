@@ -9,6 +9,7 @@ import { useMe } from "../../components/auth";
 import { ago, cx, usePoll } from "../../lib";
 import { aiApi, type WSMode, type Workspace } from "./api";
 import { MODES } from "./modes";
+import { WorkspaceClusterSettings } from "./ClusterCard";
 
 type Tab = "overview" | "terminal" | "permissions" | "projects" | "approvals" | "activity";
 
@@ -150,6 +151,7 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
               <Button disabled={busy} onClick={() => apply({ cpus: Number(cpus) || 0, memory_mb: Number(mem) || 0 }, "limits")}>Apply</Button>
             </div>
           </Card>
+          <WorkspaceClusterSettings w={w} onChanged={onChanged} />
           <Card>
             <CardHeader title="Claude credential" subtitle="Replace the stored credential. The current one is never shown." />
             <div className="flex flex-wrap items-end gap-4 p-5">

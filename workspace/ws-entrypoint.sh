@@ -6,10 +6,13 @@ cd "$HOME/workspace"
 
 # With the host's Docker socket mounted, join the group that owns it. A tmux server started
 # through sg carries that group into every window it opens.
-START=(tmux new-session -d -s claude -c "$HOME/workspace" "claude; exec bash")
+# `claude --continue` resumes the last conversation kept in the .claude volume (for example after
+# the workspace was restored on another device); with none to resume it falls back to a fresh start.
+CLAUDE_CMD="claude --continue 2>/dev/null || claude"
+START=(tmux new-session -d -s claude -c "$HOME/workspace" "$CLAUDE_CMD; exec bash")
 if [ -S /var/run/docker.sock ]; then
   if sudo /usr/local/bin/ws-docker-group; then
-    START=(sg dockersock -c "tmux new-session -d -s claude -c '$HOME/workspace' 'claude; exec bash'")
+    START=(sg dockersock -c "tmux new-session -d -s claude -c '$HOME/workspace' '$CLAUDE_CMD; exec bash'")
   fi
 fi
 

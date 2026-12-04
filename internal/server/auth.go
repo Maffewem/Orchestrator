@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/argon2"
 	"net"
 	"net/http"
 	"regexp"
@@ -36,21 +37,40 @@ var hashSlots = make(chan struct{}, max(1, runtime.NumCPU()))
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
 
-// hashPassword returns "pbkdf2-sha256$iterations$salt$hash".
+// Argon2id cost for new password hashes (RFC 9106 second recommended option), variables so
+// tests can use a cheap setting. Hashes created before Argon2id are PBKDF2 and still verify.
+var (
+	argonMemKiB uint32 = 64 << 10
+	argonPasses uint32 = 3
+)
+
+// hashPassword returns "argon2id$memKiB$passes$salt$hash".
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	dk, err := pbkdf2.Key(sha256.New, pw, salt, pbkdf2Iterations, 32)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdf2Iterations, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(dk)), nil
+	hashSlots <- struct{}{}
+	dk := argon2.IDKey([]byte(pw), salt, argonPasses, argonMemKiB, 4, 32)
+	<-hashSlots
+	return fmt.Sprintf("argon2id$%d$%d$%s$%s", argonMemKiB, argonPasses, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(dk)), nil
 }
 
 func checkPassword(pw, encoded string) bool {
 	parts := strings.Split(encoded, "$")
+	if len(parts) == 5 && parts[0] == "argon2id" {
+		mem, e1 := strconv.ParseUint(parts[1], 10, 32)
+		passes, e2 := strconv.ParseUint(parts[2], 10, 32)
+		salt, e3 := base64.RawStdEncoding.DecodeString(parts[3])
+		want, e4 := base64.RawStdEncoding.DecodeString(parts[4])
+		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || mem < 8*4 || mem > 1<<20 || passes < 1 || passes > 20 || len(want) < 16 {
+			return false
+		}
+		hashSlots <- struct{}{}
+		got := argon2.IDKey([]byte(pw), salt, uint32(passes), uint32(mem), 4, uint32(len(want)))
+		<-hashSlots
+		return subtle.ConstantTimeCompare(got, want) == 1
+	}
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
 		return false
 	}

@@ -439,3 +439,33 @@ func TestAIWorkspaceReadAll(t *testing.T) {
 		t.Fatalf("no audit entry: %v", audit)
 	}
 }
+
+func TestAIWorkspaceUserEnv(t *testing.T) {
+	f := newWSFixture(t)
+	f.h.do("PUT", "/api/settings/ai-workspace", adminToken, map[string]any{"enabled": true}, nil)
+	code, ws := f.create(t, "env-ws", "api", nil)
+	if code != 201 && code != 200 {
+		t.Fatalf("create: %d", code)
+	}
+	url := "/api/ai-workspaces/" + ws.ID + "/env"
+	// Reserved names are refused.
+	for _, bad := range []string{"ANTHROPIC_API_KEY=x", "ORCH_API_KEY=x", "DOCKER_HOST=tcp://x"} {
+		if code := f.h.do("PUT", url, adminToken, map[string]any{"env": []string{bad}}, nil); code != 400 {
+			t.Fatalf("%s: want 400, got %d", bad, code)
+		}
+	}
+	var out struct{ Env []string }
+	if code := f.h.do("PUT", url, adminToken, map[string]any{"env": []string{"# note", "GH_TOKEN=abc", "FOO=bar"}}, &out); code != 200 {
+		t.Fatalf("put: %d", code)
+	}
+	p, _ := f.h.st.GetProject(t.Context(), ws.ProjectID)
+	have := strings.Join(p.Runtime.Env, "\n")
+	for _, want := range []string{"GH_TOKEN=abc", "FOO=bar", "ANTHROPIC_API_KEY=sk-ant-test-123", "ORCH_API_KEY="} {
+		if !strings.Contains(have, want) {
+			t.Fatalf("missing %q in %q", want, have)
+		}
+	}
+	if strings.Contains(strings.Join(out.Env, "\n"), "ANTHROPIC_API_KEY") {
+		t.Fatalf("reserved variables must not be listed: %v", out.Env)
+	}
+}

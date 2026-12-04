@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { AlertTriangle, Check, SquareTerminal, Trash2 } from "lucide-react";
 import { useCrumbs } from "../../components/Layout";
+import EnvEditor from "../../components/EnvEditor";
 import { Shell } from "../../components/Streams";
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Field, Loading, PageHeader, SecretInput, Table, Td, Toggle, inputClass } from "../../components/ui";
 import { confirmDialog } from "../../components/dialogs";
@@ -10,6 +11,7 @@ import { ago, cx, usePoll } from "../../lib";
 import { aiApi, type WSMode, type Workspace } from "./api";
 import { MODES } from "./modes";
 import PowerControls from "../../components/PowerControls";
+import { WorkspaceClusterSettings } from "./ClusterCard";
 
 type Tab = "overview" | "terminal" | "permissions" | "projects" | "approvals" | "activity";
 
@@ -202,6 +204,8 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
               <Button disabled={busy} onClick={() => apply({ cpus: Number(cpus) || 0, memory_mb: Number(mem) || 0 }, "limits")}>Apply</Button>
             </div>
           </Card>
+          <WorkspaceClusterSettings w={w} onChanged={onChanged} />
+          <WorkspaceEnv w={w} />
           <Card>
             <CardHeader title="Claude credential" subtitle="Replace the stored credential. The current one is never shown." />
             <div className="flex flex-wrap items-end gap-4 p-5">
@@ -287,6 +291,32 @@ function Activity({ id }: { id: string }) {
           <tr key={a.id}><Td>{ago(a.created_at)}</Td><Td><Badge tone={a.actor === "workspace" ? "info" : "neutral"}>{a.actor}</Badge></Td><Td className="font-mono text-xs">{a.action}</Td><Td className="break-all text-xs">{a.detail}</Td></tr>
         ))}
       </Table>
+    </Card>
+  );
+}
+
+function WorkspaceEnv({ w }: { w: Workspace }) {
+  const [env, setEnv] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    aiApi.getEnv(w.id).then((r) => { const t = r.env.join("\n"); setEnv(t); setSaved(t); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [w.id]);
+  const save = async () => {
+    if (env === null) return;
+    if (!(await confirmDialog({ title: "Save and restart the workspace?", message: "The variables are set for the terminal where Claude runs. The workspace restarts to apply them; its files and Claude's conversation are kept.", confirmLabel: "Save and restart" }))) return;
+    setBusy(true); setError(null);
+    try { const r = await aiApi.setEnv(w.id, env.split("\n")); const t = r.env.join("\n"); setEnv(t); setSaved(t); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <CardHeader title="Environment variables" subtitle="Available to Claude and every command it runs. Stored encrypted. The workspace key, Claude credential and Docker settings are managed by the workspace and can't be set here." />
+      <div className="space-y-3 p-5">
+        {env !== null && <EnvEditor value={env} onChange={setEnv} />}
+        {error && <ErrorNote>{error}</ErrorNote>}
+        <Button disabled={busy || env === null || env === saved} onClick={save}>Save and restart</Button>
+      </div>
     </Card>
   );
 }

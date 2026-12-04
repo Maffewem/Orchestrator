@@ -10,7 +10,7 @@ import (
 	"github.com/Maffewem/Orchestrator/internal/store"
 )
 
-func init() { pbkdf2Iterations = 1000 }
+func init() { pbkdf2Iterations = 1000; argonMemKiB = 256; argonPasses = 1 }
 
 type session struct {
 	Token string `json:"token"`

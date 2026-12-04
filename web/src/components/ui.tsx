@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { copyText } from "../clipboard";
 import { Link, NavLink } from "react-router";
 import { AlertTriangle, Check, ChevronDown, CircleDashed, Eye, EyeOff, Loader2, Minus, RefreshCw, X } from "lucide-react";
@@ -618,5 +619,80 @@ export function ChipInput({ value, onChange, placeholder }: { value: string[]; o
         }}
       />
     </div>
+  );
+}
+
+/**
+ * Overflow menu whose panel is rendered in a portal with fixed positioning, so
+ * it is never clipped by a scrolling table or panel. It flips above the
+ * trigger near the bottom edge, and closes on outside click, Escape, scroll,
+ * resize, or choosing an item.
+ */
+export function PopMenu({ trigger, triggerClassName, title, width = 176, align = "right", panelClassName, children }: {
+  trigger: ReactNode;
+  triggerClassName?: string;
+  title?: string;
+  width?: number;
+  align?: "left" | "right";
+  panelClassName?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxH: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const vw = window.innerWidth, vh = window.innerHeight, gap = 4, pad = 8;
+    const w = Math.min(width, vw - pad * 2);
+    const left = Math.max(pad, Math.min(align === "right" ? r.right - w : r.left, vw - w - pad));
+    const h = panel.current?.offsetHeight ?? 0;
+    const below = vh - r.bottom - gap - pad;
+    const above = r.top - gap - pad;
+    if (h > below && above > below) setPos({ left, bottom: vh - r.top + gap, maxH: above });
+    else setPos({ left, top: r.bottom + gap, maxH: below });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    place();
+    const close = (e: Event) => { if (e.target instanceof Node && panel.current?.contains(e.target)) return; setOpen(false); };
+    const down = (e: MouseEvent) => { const t = e.target as Node; if (!panel.current?.contains(t) && !btn.current?.contains(t)) setOpen(false); };
+    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
+  // Re-measure once the panel has rendered so the flip uses its real height.
+  useEffect(() => { if (open) place(); }, [open, children]);
+
+  return (
+    <>
+      <button ref={btn} type="button" title={title} aria-label={title} aria-haspopup="menu" aria-expanded={open} className={triggerClassName} onClick={() => setOpen((o) => !o)}>
+        {trigger}
+      </button>
+      {open && createPortal(
+        <div
+          ref={panel}
+          role="menu"
+          style={{ position: "fixed", left: pos?.left ?? 0, top: pos?.top, bottom: pos?.bottom, width, maxWidth: "calc(100vw - 16px)", maxHeight: pos?.maxH, visibility: pos ? "visible" : "hidden" }}
+          className={cx("z-[100] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-1 text-sm shadow-lg", panelClassName)}
+          onClick={() => setOpen(false)}
+        >
+          {children}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }

@@ -195,11 +195,17 @@ func (s *Server) handleWorkspaceCreateProject(w http.ResponseWriter, r *http.Req
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.DeviceID != "" && in.DeviceID != ws.DeviceID {
-		writeError(w, http.StatusForbidden, "a workspace can only create projects on its own device")
+	if in.DeviceID == "" {
+		in.DeviceID = ws.DeviceID
+	}
+	if !wsMayPlaceOn(ws, in.DeviceID) {
+		msg := "a workspace can only create projects on its own device"
+		if len(ws.Config.Cluster.AllowedDevices) > 0 {
+			msg += " or one of its allowed devices"
+		}
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
-	in.DeviceID = ws.DeviceID
 	if s.store.CountAIWorkspaceResources(r.Context(), ws.ID) >= maxWorkspaceProjects {
 		writeError(w, http.StatusConflict, fmt.Sprintf("a workspace can own at most %d projects; delete some first", maxWorkspaceProjects))
 		return
@@ -227,6 +233,7 @@ func (s *Server) handleWorkspaceCreateProject(w http.ResponseWriter, r *http.Req
 		}
 		if pv.Project.ID != "" {
 			s.store.AddAIWorkspaceResource(r.Context(), ws.ID, pv.Project.ID)
+			s.applyWorkspaceClusterTo(r.Context(), ws, pv.Project.ID)
 			s.auditWorkspace(r.Context(), ws, "workspace", "project.created", pv.Project.Name)
 		}
 	} else if rec.code == http.StatusForbidden && len(hostAccessOf(in.Source, in.Runtime)) > 0 {

@@ -17,6 +17,38 @@ export interface WSConfig {
   auto_relaunch?: boolean;
   claude_request?: string;
   claude?: { version: string; running?: string; latest?: string; state: string; note?: string; reported_at: number; updated_at?: number };
+  cluster?: WSCluster;
+}
+
+/** How a workspace takes part in clustering; see docs/AI_WORKSPACE.md. */
+export interface WSCluster {
+  failover?: boolean;
+  allowed_devices?: string[];
+  start_empty?: boolean;
+  replicate?: boolean;
+}
+
+/** One workspace as the Cluster page lists it. */
+export interface ClusterWorkspace {
+  id: string;
+  name: string;
+  project_id: string;
+  device_id: string;
+  device: string;
+  state: string;
+  mode: WSMode;
+  cpus: number;
+  memory_mb: number;
+  projects: number;
+  cluster: WSCluster;
+  last_failover?: { from_name: string; to_name: string; at: string; with_data: boolean };
+  targets?: { device_id: string; device: string; fits: boolean; problems?: string[] }[];
+  notes?: string[];
+}
+
+export interface ClusterWorkspaces {
+  items: ClusterWorkspace[];
+  devices: { device_id: string; device: string; workspaces: number; cpus: number; memory_mb: number; unlimited: number }[];
 }
 
 export interface Workspace {
@@ -81,6 +113,9 @@ export const aiApi = {
   get: (id: string) => request<{ workspace: Workspace; created: Project[] }>("GET", `/api/ai-workspaces/${id}`),
   create: (b: WSCreate) => request<Workspace>("POST", "/api/ai-workspaces", b),
   update: (id: string, b: Partial<WSCreate>) => request<Workspace>("PATCH", `/api/ai-workspaces/${id}`, b),
+  setCluster: (id: string, b: WSCluster) => request<Workspace>("PUT", `/api/ai-workspaces/${id}/cluster`, b),
+  getEnv: (id: string) => request<{ env: string[] }>("GET", `/api/ai-workspaces/${id}/env`),
+  setEnv: (id: string, env: string[]) => request<{ env: string[] }>("PUT", `/api/ai-workspaces/${id}/env`, { env }),
   remove: (id: string) => request<void>("DELETE", `/api/ai-workspaces/${id}`),
   terminal: (id: string) => request<{ device_id: string; container: string }>("POST", `/api/ai-workspaces/${id}/terminal`),
   claude: (id: string, b: { action?: "check" | "update" | "restart"; keep_updated?: boolean; auto_relaunch?: boolean }) => request<Workspace>("POST", `/api/ai-workspaces/${id}/claude`, b),

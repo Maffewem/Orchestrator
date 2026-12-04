@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func init() { Iterations = 1000 }
+func init() { Iterations = 1000; Argon2MemoryKiB = 256; Argon2Passes = 1 }
 
 func seal(t *testing.T, data []byte, pw string) []byte {
 	t.Helper()
@@ -81,5 +81,42 @@ func TestWrongPasswordAndTampering(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("tampered backup decrypted without error")
+	}
+}
+
+// legacySeal writes the old PBKDF2 format so we can prove existing backups still open.
+func legacySeal(t *testing.T, data []byte, pw string) []byte {
+	t.Helper()
+	salt := bytes.Repeat([]byte{7}, saltSize)
+	aead, err := newAEADv1(pw, salt, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	out.WriteString(magicV1)
+	out.Write([]byte{0, 0, 0x03, 0xe8})
+	out.Write(salt)
+	ct := aead.Seal(nil, nonce(0), data, []byte{1})
+	out.Write([]byte{byte(len(ct) >> 24), byte(len(ct) >> 16), byte(len(ct) >> 8), byte(len(ct))})
+	out.Write(ct)
+	return out.Bytes()
+}
+
+func TestReadsLegacyPBKDF2Backups(t *testing.T) {
+	enc := legacySeal(t, []byte("old backup"), "pw-pw-pw-pw")
+	r, err := NewReader(bytes.NewReader(enc), "pw-pw-pw-pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(r)
+	if string(got) != "old backup" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestNewFilesUseArgon2id(t *testing.T) {
+	enc := seal(t, []byte("x"), "pw-pw-pw-pw")
+	if !bytes.HasPrefix(enc, []byte("ORCHBK02")) {
+		t.Fatalf("new backups must use the Argon2id format, got %q", enc[:8])
 	}
 }

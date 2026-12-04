@@ -175,6 +175,8 @@ docker logs orchestrator   # copy the admin token printed on first start
 Pre-built images follow two channels: `:stable` (the same as `:latest`, built from `main`) and
 `:dev` (Beta, built from `dev`, untested work in progress). Production should stay on stable; to
 run a separate Beta test server, see [docs/RELEASING.md](docs/RELEASING.md).
+
+Cryptography and post-quantum status: [docs/POST_QUANTUM.md](docs/POST_QUANTUM.md).
 The install script takes `--channel beta` (or `ORCH_CHANNEL=beta`; `--channel stable` goes back, `--restore-snapshot` restores the database saved before a switch), and `ORCH_NAME` and
 `ORCH_PORT` to run a second server beside the first. Administrators can also move a running
 server between channels from the Updates page.

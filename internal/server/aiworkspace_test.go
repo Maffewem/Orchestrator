@@ -377,6 +377,8 @@ func TestAIWorkspaceClaudeUpkeep(t *testing.T) {
 	f.h.srv.claudeUpdatePass(t.Context())
 	if r := report("2.0.2", "2.0.2"); r.Request != "update" {
 		t.Fatalf("scheduled: %+v", r)
+	}
+}
 
 func TestAIWorkspaceReadAll(t *testing.T) {
 	f := newWSFixture(t)

@@ -68,9 +68,12 @@ const (
 type WorkspaceConfig struct {
 	Mode string `json:"mode"`
 	// ProxyWrites lets the proxy mode change containers, not only read them.
-	ProxyWrites bool    `json:"proxy_writes,omitempty"`
-	CPUs        float64 `json:"cpus,omitempty"`
-	MemoryMB    int     `json:"memory_mb,omitempty"`
+	ProxyWrites bool `json:"proxy_writes,omitempty"`
+	// ReadAll lets the workspace's key read every project (secrets masked). Writes stay limited to
+	// the projects it created.
+	ReadAll  bool    `json:"read_all,omitempty"`
+	CPUs     float64 `json:"cpus,omitempty"`
+	MemoryMB int     `json:"memory_mb,omitempty"`
 	// Sidecar is the project that runs the socket proxy or the Docker-in-Docker daemon.
 	SidecarID string `json:"sidecar_id,omitempty"`
 	Network   string `json:"network,omitempty"`

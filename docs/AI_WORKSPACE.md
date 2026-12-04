@@ -79,3 +79,7 @@ The migration is additive (four new tables, no changed columns), so an older ser
 ## Not tested live
 
 Nothing here has run against real Docker (the Claude update, restart and relaunch script was only exercised against fake `claude`, `npm` and server stand-ins), an arm64 device, or the Claude CLI yet: container creation with `NanoCpus` and `Privileged`, the private network, the socket-proxy and Docker-in-Docker sidecars, tmux attach through the dashboard shell, the `docker.sock` group handling, and the workspace image build on arm64 (CI only builds amd64 on pull requests; the arm64 image is built on publish).
+
+## Read-only access to all projects
+
+By default a workspace's key reaches only the projects it created. An administrator can switch on **Read-only access to all projects** per workspace (on the create form, or on the workspace's Permissions panel). The key can then use `GET /api/projects` and the read routes for any project (project, deployments, deployment logs and steps, environment, domains, metrics). Secret values are hidden exactly as for a viewer, including in deployments. Changing, deploying or deleting stays limited to the projects the workspace created. Each change of the switch is written to the workspace audit trail. Selecting individual projects is not supported yet.

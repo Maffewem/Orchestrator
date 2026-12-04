@@ -92,6 +92,8 @@ type identity struct {
 	// Workspace is the AI workspace an API key belongs to; such a key reaches only what that
 	// workspace created (see aiworkspace_scope.go). Empty for everyone else.
 	Workspace string `json:"-"`
+	// MaskSecrets is set for the request when a workspace reads a project it did not create.
+	MaskSecrets bool `json:"-"`
 }
 
 const identityKey ctxKey = 100

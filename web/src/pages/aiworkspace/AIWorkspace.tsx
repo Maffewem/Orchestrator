@@ -9,6 +9,7 @@ import { useMe } from "../../components/auth";
 import { ago, cx, usePoll } from "../../lib";
 import { aiApi, type WSMode, type Workspace } from "./api";
 import { MODES } from "./modes";
+import PowerControls from "../../components/PowerControls";
 
 type Tab = "overview" | "terminal" | "permissions" | "projects" | "approvals" | "activity";
 
@@ -46,7 +47,7 @@ export default function AIWorkspacePage() {
       <div className="mb-4 flex flex-wrap gap-1" role="tablist">
         {tabs.map(([t, label]) => <Button key={t} role="tab" aria-selected={tab === t} variant={tab === t ? "primary" : "secondary"} onClick={() => setTab(t)}>{label}</Button>)}
       </div>
-      {tab === "overview" && <><Overview w={w} /><ClaudeCard w={w} admin={admin} onChanged={data.reload} /></>}
+      {tab === "overview" && <><Overview w={w} onChanged={data.reload} /><ClaudeCard w={w} admin={admin} onChanged={data.reload} /></>}
       {tab === "terminal" && admin && <Terminal w={w} />}
       {tab === "permissions" && <Permissions w={w} admin={admin} onChanged={data.reload} />}
       {tab === "projects" && <Projects created={data.data?.created ?? []} />}
@@ -56,7 +57,8 @@ export default function AIWorkspacePage() {
   );
 }
 
-function Overview({ w }: { w: Workspace }) {
+function Overview({ w, onChanged }: { w: Workspace; onChanged: () => void }) {
+  const [error, setError] = useState<string | null>(null);
   const mode = MODES.find((m) => m.id === w.config.mode)!;
   const rows: [string, string][] = [
     ["Device", w.device_name ?? w.device_id], ["Image", w.config.image], ["Docker access", mode.title],
@@ -65,7 +67,9 @@ function Overview({ w }: { w: Workspace }) {
   ];
   return (
     <Card>
-      <CardHeader title="Workspace" subtitle="This is an ordinary worker with a tmux session inside, so logs, metrics, restarts and backups work from its worker page." action={w.container && <Link to={`/workers/${w.device_id}/${w.container}`}><Button size="sm">Worker page</Button></Link>} />
+      <CardHeader title="Workspace" subtitle="This is an ordinary worker with a tmux session inside, so logs, metrics, restarts and backups work from its worker page." action={<div className="flex items-center gap-2">{w.container_id && <PowerControls deviceId={w.device_id} containerId={w.container_id} state={w.state} onError={setError} onDone={onChanged} />}{w.container && <Link to={`/workers/${w.device_id}/${w.container}`}><Button size="sm">Worker page</Button></Link>}</div>} />
+      {error && <div className="px-5 pt-4"><ErrorNote>{error}. Stopping and starting needs the device's agent to be up to date; if it is offline or old, update it from the Updates page.</ErrorNote></div>}
+      {!w.container_id && w.state !== "missing" && <p className="px-5 pt-4 text-sm text-neutral-500">The workspace container does not exist on the device yet, so it cannot be started from here. Saving its Permissions redeploys it.</p>}
       <dl className="grid grid-cols-[9rem_1fr] gap-y-2 p-5 text-sm">
         {rows.map(([k, v]) => <><dt key={k} className="text-neutral-500">{k}</dt><dd key={k + v} className="break-all">{v}</dd></>)}
       </dl>
@@ -209,11 +213,18 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
         </>
       )}
       <Card>
+        <CardHeader title="Read-only access to all projects" subtitle="Lets the workspace see projects it did not create. Off by default." />
+        <div className="flex items-start gap-3 p-5 text-sm">
+          <Toggle checked={!!w.config.read_all} label="Read-only access to all projects" onChange={(v) => apply({ read_all: v }, v ? "read-only access on" : "read-only access off")} />
+          <p className="text-neutral-600">When on, the key can list and read every project, deployment, log and domain. Secret values are hidden, as for a viewer. Changing, deploying or deleting stays limited to projects the workspace created. Turning this on or off is recorded in the audit trail.</p>
+        </div>
+      </Card>
+      <Card>
         <CardHeader title="What the workspace's own key allows" />
         <ul className="space-y-1 p-5 text-sm">
           <li className="flex gap-1.5"><Check className="mt-0.5 size-4 shrink-0 text-ok" />Create projects on this device and deploy, retry and roll back the ones it created</li>
           <li className="flex gap-1.5"><Check className="mt-0.5 size-4 shrink-0 text-ok" />Read and set environment variables of its own projects</li>
-          <li className="flex gap-1.5"><span className="text-bad">✕</span>Anything about projects, devices or settings it did not create (the key is operator-level at most, never admin)</li>
+          <li className="flex gap-1.5"><span className="text-bad">✕</span>Change, deploy or delete projects, devices or settings it did not create (the key is operator-level at most, never admin)</li>
           <li className="flex gap-1.5"><span className="text-bad">✕</span>Host mounts, host networking, privileged mode, Compose or Cloudflare projects, unless an administrator approves each one</li>
         </ul>
       </Card>

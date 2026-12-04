@@ -21,6 +21,8 @@ A device needs a current agent (it reports the `workspace` capability) to host o
 
 The create form takes either an Anthropic API key (`ANTHROPIC_API_KEY`) or a token from `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`, which uses your Claude subscription). It is stored like any other environment secret: encrypted at rest, never returned by the API, replaceable from Permissions. Interactive account sign-in inside the terminal also works and is kept in the `.claude` volume. Remote Control is not wired up (follow-up).
 
+Your own environment variables (a GitHub token, proxy settings, …) are set under Environment variables on the workspace page (`GET`/`PUT /api/ai-workspaces/{id}/env`, administrators). They are encrypted at rest, exported into the terminal where Claude runs, and applied by restarting the workspace. The workspace key (`ORCH_*`), the Claude credential, `DOCKER_HOST`, `HOME`, `PATH`, `TERM`, `TMUX` and `CLAUDE_CONFIG_DIR` are reserved and refused.
+
 ## What the workspace can do: its own key
 
 Creating a workspace mints an API key with the internal role `workspace`. It acts as an **operator at most, never admin**, and is further limited to **projects the workspace created**:

@@ -79,6 +79,8 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("POST /api/ai-workspaces", store.RoleAdmin, on(s.handleCreateAIWorkspace))
 	reg("GET /api/ai-workspaces/{id}", store.RoleViewer, on(s.handleGetAIWorkspace))
 	reg("PATCH /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleUpdateAIWorkspace))
+	reg("GET /api/ai-workspaces/{id}/env", store.RoleAdmin, on(s.handleGetWorkspaceEnv))
+	reg("PUT /api/ai-workspaces/{id}/env", store.RoleAdmin, on(s.handlePutWorkspaceEnv))
 	reg("DELETE /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleDeleteAIWorkspace))
 	reg("PUT /api/ai-workspaces/{id}/cluster", store.RoleAdmin, on(s.handleSetWorkspaceCluster))
 	reg("POST /api/ai-workspaces/{id}/terminal", store.RoleAdmin, on(s.handleAIWorkspaceTerminal))
@@ -759,4 +761,95 @@ func (s *Server) applyApproval(ctx context.Context, ws *store.AIWorkspace, a *st
 	s.event(ctx, p.DeviceID, "info", "project.created", fmt.Sprintf("Project %s created for workspace:%s after %s approved it", p.Name, ws.Name, who))
 	s.auditWorkspace(ctx, ws, "workspace", "project.created", p.Name+" (host-level options, approved by "+who+")")
 	return p.ID, nil
+}
+
+// --- user environment variables ---
+
+// wsReservedEnv are variables the workspace sets itself; people cannot overwrite them.
+// ORCH_* (the workspace key and its context) is reserved by prefix.
+var wsReservedEnv = map[string]bool{"ANTHROPIC_API_KEY": true, "CLAUDE_CODE_OAUTH_TOKEN": true, "DOCKER_HOST": true,
+	"HOME": true, "PATH": true, "TERM": true, "TMUX": true, "CLAUDE_CONFIG_DIR": true}
+
+func wsEnvReserved(k string) bool { return wsReservedEnv[k] || strings.HasPrefix(k, "ORCH_") }
+
+func envKey(line string) string { k, _, _ := strings.Cut(line, "="); return k }
+
+// userEnv returns the workspace project's environment without the reserved variables.
+func userEnv(env []string) []string {
+	out := []string{}
+	for _, l := range env {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "#") || t == "" || !wsEnvReserved(envKey(t)) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (s *Server) handleGetWorkspaceEnv(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.lookupAIWorkspace(w, r)
+	if !ok {
+		return
+	}
+	main, err := s.store.GetProject(r.Context(), ws.ProjectID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "the workspace has no container yet")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"env": userEnv(main.Runtime.Env)})
+}
+
+// handlePutWorkspaceEnv replaces the user's variables and redeploys, so they reach the tmux
+// session where Claude runs (it starts from the container's environment).
+func (s *Server) handlePutWorkspaceEnv(w http.ResponseWriter, r *http.Request) {
+	ws, ok := s.lookupAIWorkspace(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Env []string `json:"env"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Env = tidyEnv(in.Env)
+	for _, e := range store.EnvAssignments(in.Env) {
+		k, _, has := strings.Cut(e, "=")
+		if !has || k == "" || strings.ContainsAny(k, " \t\"'") {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("environment variable %q should look like KEY=value", e))
+			return
+		}
+		if wsEnvReserved(k) {
+			writeError(w, http.StatusBadRequest, k+" is set by the workspace itself and can't be changed here (use Claude credential to replace the credential)")
+			return
+		}
+	}
+	main, err := s.store.GetProject(r.Context(), ws.ProjectID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "the workspace has no container yet")
+		return
+	}
+	kept := []string{}
+	for _, l := range main.Runtime.Env {
+		t := strings.TrimSpace(l)
+		if t != "" && !strings.HasPrefix(t, "#") && wsEnvReserved(envKey(t)) {
+			kept = append(kept, l)
+		}
+	}
+	main.Runtime.Env = append(kept, in.Env...)
+	if err := s.store.UpdateProject(r.Context(), main); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.reconcileWorkspace(r.Context(), ws, nil); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	names := []string{}
+	for _, e := range store.EnvAssignments(in.Env) {
+		names = append(names, envKey(e))
+	}
+	detail := fmt.Sprintf("environment set (%d variables: %s)", len(names), strings.Join(names, ", "))
+	s.auditWorkspace(r.Context(), ws, actorName(r), "workspace.env", detail)
+	writeJSON(w, http.StatusOK, map[string]any{"env": userEnv(main.Runtime.Env)})
 }

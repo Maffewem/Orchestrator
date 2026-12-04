@@ -77,6 +77,25 @@ type WorkspaceConfig struct {
 	Image     string `json:"image"`
 	// Credential names the environment variable that holds the Claude credential.
 	Credential string `json:"credential"`
+	// Cluster is how the workspace takes part in clustering. The zero value changes nothing.
+	Cluster WorkspaceCluster `json:"cluster,omitempty"`
+}
+
+// WorkspaceCluster is a workspace's clustering choices. AllowedDevices is both the failover
+// target list for the workspace and the placement rule for the projects it creates.
+type WorkspaceCluster struct {
+	// Failover lets the workspace (and the projects it creates) move to another device when theirs
+	// stays offline, subject to the server-wide failover switch on the Cluster page.
+	Failover bool `json:"failover,omitempty"`
+	// AllowedDevices limits where the workspace may fail over to and where its projects may be
+	// placed or replicated. Empty means the workspace's own device only for placement, any device
+	// for failover.
+	AllowedDevices []string `json:"allowed_devices,omitempty"`
+	// StartEmpty lets failover go ahead when the server has no backup of the workspace; Claude's
+	// files and sign-in are then gone and the session starts fresh.
+	StartEmpty bool `json:"start_empty,omitempty"`
+	// Replicate gives every project the workspace creates an independent copy on each other allowed device.
+	Replicate bool `json:"replicate,omitempty"`
 }
 
 type AIWorkspace struct {
@@ -125,7 +144,7 @@ func (s *Store) CreateAIWorkspace(ctx context.Context, w *AIWorkspace) error {
 
 func (s *Store) UpdateAIWorkspace(ctx context.Context, w *AIWorkspace) error {
 	cfg, _ := json.Marshal(w.Config)
-	_, err := s.db.ExecContext(ctx, `UPDATE ai_workspaces SET project_id = ?, key_id = ?, config = ? WHERE id = ?`, w.ProjectID, w.KeyID, string(cfg), w.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE ai_workspaces SET device_id = ?, project_id = ?, key_id = ?, config = ? WHERE id = ?`, w.DeviceID, w.ProjectID, w.KeyID, string(cfg), w.ID)
 	return err
 }
 

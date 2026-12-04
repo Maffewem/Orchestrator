@@ -226,6 +226,7 @@ func (s *Server) clusterSweep(ctx context.Context) {
 	if online == 0 {
 		return
 	}
+	s.syncWorkspacePlacement(ctx)
 	for _, p := range projects {
 		if p.Source.Type == store.SourceCloudflare {
 			continue
@@ -466,6 +467,8 @@ type clusterView struct {
 	Config   ClusterConfig   `json:"config"`
 	Workers  []clusterWorker `json:"workers"`
 	Capacity capacityView    `json:"capacity"`
+	// Workspaces lists AI workspaces while that feature is on; absent otherwise.
+	Workspaces *clusterWorkspaces `json:"workspaces,omitempty"`
 }
 
 func (s *Server) handleGetCluster(w http.ResponseWriter, r *http.Request) {
@@ -504,6 +507,7 @@ func (s *Server) handleGetCluster(w http.ResponseWriter, r *http.Request) {
 		v.Workers = append(v.Workers, cw)
 	}
 	sort.Slice(v.Workers, func(i, j int) bool { return v.Workers[i].Name < v.Workers[j].Name })
+	v.Workspaces = s.clusterWorkspaceView(ctx, byID, targets)
 	writeJSON(w, http.StatusOK, v)
 }
 

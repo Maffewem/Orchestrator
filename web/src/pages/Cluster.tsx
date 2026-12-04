@@ -8,6 +8,7 @@ import { Badge, Card, CardHeader, Empty, ErrorNote, Loading, PageHeader, Toggle,
 import { ago, bytes, usePoll } from "../lib";
 import FailoverHistory from "../components/FailoverHistory";
 import ServerHA from "../components/ServerHA";
+import { ClusterWorkspacesSection } from "./aiworkspace/ClusterCard";
 
 export function ReplicaBadge({ st, onRetry }: { st: ReplicaInfo; onRetry?: () => void }) {
   const retry = onRetry ? <button type="button" onClick={onRetry} className="ml-2 text-xs text-primary hover:underline">Retry</button> : null;
@@ -146,6 +147,7 @@ export default function ClusterPage() {
               <p className="px-4 py-3 text-xs text-neutral-500">Estimates come from each worker's latest memory, CPU and volume size, and a target is treated as full at 90%. A worker with no usage reading yet is not counted, so the answer is only as good as the data.</p>
             </Card>
           )}
+          {data.workspaces && <ClusterWorkspacesSection data={data.workspaces} />}
           {data.workers.length === 0 ? (
             <Empty icon={<Network className="size-8" />} title="No workers yet">Create a project on <Link to="/projects" className="text-primary hover:underline">Projects</Link> first.</Empty>
           ) : (

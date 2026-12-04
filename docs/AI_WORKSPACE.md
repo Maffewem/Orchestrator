@@ -21,6 +21,8 @@ A device needs a current agent (it reports the `workspace` capability) to host o
 
 The create form takes either an Anthropic API key (`ANTHROPIC_API_KEY`) or a token from `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`, which uses your Claude subscription). It is stored like any other environment secret: encrypted at rest, never returned by the API, replaceable from Permissions. Interactive account sign-in inside the terminal also works and is kept in the `.claude` volume. Remote Control is not wired up (follow-up).
 
+Your own environment variables (a GitHub token, proxy settings, …) are set under Environment variables on the workspace page (`GET`/`PUT /api/ai-workspaces/{id}/env`, administrators). They are encrypted at rest, exported into the terminal where Claude runs, and applied by restarting the workspace. The workspace key (`ORCH_*`), the Claude credential, `DOCKER_HOST`, `HOME`, `PATH`, `TERM`, `TMUX` and `CLAUDE_CONFIG_DIR` are reserved and refused.
+
 ## What the workspace can do: its own key
 
 Creating a workspace mints an API key with the internal role `workspace`. It acts as an **operator at most, never admin**, and is further limited to **projects the workspace created**:
@@ -45,6 +47,21 @@ The key is delivered to the workspace as `ORCH_URL` and `ORCH_API_KEY`, and the 
 | Full Docker socket | The host socket is mounted into the workspace: root on the device. Needs an explicit confirmation (typed `root` in the dashboard, `confirm_root` in the API). |
 
 CPU and memory limits apply to the workspace (and to the Docker-in-Docker sidecar). Mode, limits and credential can be changed later under **Permissions**, which redeploys the workspace.
+
+## Clustering
+
+An AI workspace is an ordinary worker, so it can use the [cluster](CLUSTER.md) features. Under the workspace's **Permissions** tab, **Clustering** sets:
+
+* **Allowed devices.** Where the workspace may fail over to, and the placement rule for projects it creates: `POST /api/workspace/projects` accepts a `device_id` on the workspace's own device or any allowed device (it is refused elsewhere, as before). With the list empty nothing changes.
+* **Fail over.** Applies a failover policy to the workspace and to every project it creates (new ones included). It only acts while failover is also switched on for the server on the Cluster page. The workspace is moved with the usual migration: the newest server backup of its two volumes is restored on the new device. Fail back is never applied to a workspace.
+* **Fail over even with no backup.** Otherwise a workspace with no backup stays where it is. Starting empty means Claude's sign-in and files are gone.
+* **Replicate projects.** Each project the workspace creates gets an independent copy on every other allowed device, as for any worker (see Replicas in the cluster docs). The workspace itself is never replicated.
+
+After a move the server updates the workspace record and moves its Docker sidecar to the new device, and the entrypoint starts Claude with `claude --continue`, so the last conversation resumes when the `.claude` volume came back from a backup (a fresh start otherwise). The **Cluster** page lists every workspace with its device, limits, failover state and the CPU and memory reserved per device.
+
+Limits, stated plainly: a running Claude session cannot migrate, so a failover restarts it; data written after the last backup is lost, so back workspaces up on a schedule; Docker socket, proxy and Docker-in-Docker access are per device, so containers started inside a sandbox stay behind; copies of projects are not synced and have no public route; the shared Cloudflare tunnel token across nodes is not built. All of this is untested live.
+
+Removal: the clustering code is `internal/server/aiworkspace_cluster.go`, `web/src/pages/aiworkspace/ClusterCard.tsx` and a few hook lines (the `cluster` section of the workspace config, the placement check in `handleWorkspaceCreateProject`, `syncWorkspacePlacement` in the cluster sweep and the Cluster page section). Policies already written stay as ordinary per-worker cluster settings.
 
 ## Audit trail
 

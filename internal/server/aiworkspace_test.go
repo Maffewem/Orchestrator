@@ -316,3 +316,66 @@ func TestProjectEnvViewerMasked(t *testing.T) {
 		t.Fatalf("comments and order must survive: %v", got.Runtime.Env)
 	}
 }
+
+func TestAIWorkspaceClaudeUpkeep(t *testing.T) {
+	f := newWSFixture(t)
+	f.h.do("PUT", "/api/settings/ai-workspace", adminToken, map[string]any{"enabled": true}, nil)
+	_, ws := f.create(t, "dev", "api", nil)
+	key := f.key(t, ws)
+	type reply struct {
+		AutoUpdate   bool   `json:"auto_update"`
+		AutoRelaunch bool   `json:"auto_relaunch"`
+		Request      string `json:"request"`
+	}
+	report := func(v, latest string) reply {
+		var r reply
+		if code := f.h.do("POST", "/api/workspace/claude", key, map[string]any{"version": v, "latest": latest, "state": "idle"}, &r); code != 200 {
+			t.Fatalf("report: %d", code)
+		}
+		return r
+	}
+	// Updating is on by default, and a report with nothing queued gets no request.
+	if r := report("2.0.1", "2.0.2"); !r.AutoUpdate || r.AutoRelaunch || r.Request != "" {
+		t.Fatalf("defaults: %+v", r)
+	}
+	// Queueing needs a running workspace, and only administrators may do it.
+	body := map[string]any{"action": "update"}
+	if code := f.h.do("POST", "/api/ai-workspaces/"+ws.ID+"/claude", adminToken, body, nil); code != http.StatusConflict {
+		t.Fatalf("stopped workspace: %d", code)
+	}
+	f.h.do("POST", "/api/agent/heartbeat", f.reg.AgentToken, api.HeartbeatRequest{Host: api.HostInfo{Hostname: "pi", Capabilities: []string{api.CapWorkspace, api.CapPreview, api.CapStream}},
+		Containers: []api.Container{{ID: "c1", Name: ws.Container, State: "running"}}}, &api.HeartbeatResponse{})
+	if code := f.h.do("POST", "/api/ai-workspaces/"+ws.ID+"/claude", f.h.makeUser("olly", "operator"), body, nil); code != http.StatusForbidden {
+		t.Fatalf("operator: %d", code)
+	}
+	if code := f.h.do("POST", "/api/ai-workspaces/"+ws.ID+"/claude", adminToken, map[string]any{"action": "rm -rf"}, nil); code != http.StatusBadRequest {
+		t.Fatalf("bad action: %d", code)
+	}
+	if code := f.h.do("POST", "/api/ai-workspaces/"+ws.ID+"/claude", adminToken, map[string]any{"action": "update", "keep_updated": false, "auto_relaunch": true}, nil); code != 200 {
+		t.Fatalf("queue: %d", code)
+	}
+	// The request is handed over once, together with the new settings.
+	if r := report("2.0.1", "2.0.2"); r.Request != "update" || r.AutoUpdate || !r.AutoRelaunch {
+		t.Fatalf("after queue: %+v", r)
+	}
+	if r := report("2.0.2", "2.0.2"); r.Request != "" {
+		t.Fatalf("request repeated: %+v", r)
+	}
+	var got struct {
+		Workspace wsView `json:"workspace"`
+	}
+	f.h.do("GET", "/api/ai-workspaces/"+ws.ID, adminToken, nil, &got)
+	if c := got.Workspace.Config.Claude; c == nil || c.Version != "2.0.2" || c.UpdatedAt == 0 {
+		t.Fatalf("status: %+v", c)
+	}
+	// The schedule queues updates only for workspaces that keep Claude up to date.
+	f.h.srv.claudeUpdatePass(t.Context())
+	if r := report("2.0.2", "2.0.2"); r.Request != "" {
+		t.Fatalf("opted-out workspace was queued: %+v", r)
+	}
+	f.h.do("POST", "/api/ai-workspaces/"+ws.ID+"/claude", adminToken, map[string]any{"keep_updated": true}, nil)
+	f.h.srv.claudeUpdatePass(t.Context())
+	if r := report("2.0.2", "2.0.2"); r.Request != "update" {
+		t.Fatalf("scheduled: %+v", r)
+	}
+}

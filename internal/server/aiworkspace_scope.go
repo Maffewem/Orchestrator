@@ -43,6 +43,7 @@ var workspaceRoutes = map[string]int{
 	"POST /api/workspace/projects":        scopeNone,
 	"GET /api/workspace/approvals":        scopeNone,
 	"POST /api/workspace/approvals":       scopeNone,
+	"POST /api/workspace/claude":          scopeNone,
 	"GET /api/projects/{id}":              scopeProject,
 	"PATCH /api/projects/{id}":            scopeProject,
 	"DELETE /api/projects/{id}":           scopeProject,

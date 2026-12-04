@@ -81,6 +81,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("PATCH /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleUpdateAIWorkspace))
 	reg("DELETE /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleDeleteAIWorkspace))
 	reg("POST /api/ai-workspaces/{id}/terminal", store.RoleAdmin, on(s.handleAIWorkspaceTerminal))
+	reg("POST /api/ai-workspaces/{id}/claude", store.RoleAdmin, on(s.handleAIWorkspaceClaude))
 	reg("GET /api/ai-workspaces/{id}/audit", store.RoleViewer, on(s.handleAIWorkspaceAudit))
 	reg("GET /api/ai-workspaces/{id}/approvals", store.RoleViewer, on(s.handleListAIApprovals))
 	reg("POST /api/ai-workspaces/{id}/approvals/{aid}", store.RoleAdmin, on(s.handleDecideAIApproval))
@@ -90,6 +91,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("POST /api/workspace/projects", store.RoleOperator, on(s.handleWorkspaceCreateProject))
 	reg("GET /api/workspace/approvals", store.RoleOperator, on(s.handleWorkspaceApprovals))
 	reg("POST /api/workspace/approvals", store.RoleOperator, on(s.handleWorkspaceRequestApproval))
+	reg("POST /api/workspace/claude", store.RoleOperator, on(s.handleWorkspaceClaude))
 }
 
 // --- feature flag ---

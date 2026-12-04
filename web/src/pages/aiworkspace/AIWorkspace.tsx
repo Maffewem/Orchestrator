@@ -46,7 +46,7 @@ export default function AIWorkspacePage() {
       <div className="mb-4 flex flex-wrap gap-1" role="tablist">
         {tabs.map(([t, label]) => <Button key={t} role="tab" aria-selected={tab === t} variant={tab === t ? "primary" : "secondary"} onClick={() => setTab(t)}>{label}</Button>)}
       </div>
-      {tab === "overview" && <Overview w={w} />}
+      {tab === "overview" && <><Overview w={w} /><ClaudeCard w={w} admin={admin} onChanged={data.reload} /></>}
       {tab === "terminal" && admin && <Terminal w={w} />}
       {tab === "permissions" && <Permissions w={w} admin={admin} onChanged={data.reload} />}
       {tab === "projects" && <Projects created={data.data?.created ?? []} />}
@@ -69,6 +69,54 @@ function Overview({ w }: { w: Workspace }) {
       <dl className="grid grid-cols-[9rem_1fr] gap-y-2 p-5 text-sm">
         {rows.map(([k, v]) => <><dt key={k} className="text-neutral-500">{k}</dt><dd key={k + v} className="break-all">{v}</dd></>)}
       </dl>
+    </Card>
+  );
+}
+
+function ClaudeCard({ w, admin, onChanged }: { w: Workspace; admin: boolean; onChanged: () => void }) {
+  const c = w.config.claude;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (body: Parameters<typeof aiApi.claude>[1]) => {
+    setBusy(true);
+    setError(null);
+    try { await aiApi.claude(w.id, body); onChanged(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  const running = w.state === "running";
+  const behind = !!c?.latest && !!c.version && c.latest !== c.version;
+  const pending = !!c?.version && !!c.running && c.running !== c.version;
+  const queued = w.config.claude_request;
+  return (
+    <Card className="mt-4">
+      <CardHeader title="Claude Code" subtitle="Updates install into the workspace's Claude volume, so they survive a redeploy. A running session is never changed: a new version is used the next time Claude starts." />
+      <div className="space-y-4 p-5">
+        {c ? (
+          <dl className="grid grid-cols-[9rem_1fr] gap-y-2 text-sm">
+            <dt className="text-neutral-500">Installed</dt><dd>{c.version || "unknown"} {c.state === "updating" && <Badge tone="info">updating…</Badge>}{c.state === "failed" && <Badge tone="bad">update failed</Badge>}{!behind && c.version && c.state === "idle" && c.latest && <Badge tone="ok">up to date</Badge>}{behind && c.state !== "updating" && <Badge tone="warn">{c.latest} available</Badge>}</dd>
+            <dt className="text-neutral-500">Running session</dt><dd>{c.running || "not started"} {pending && <Badge tone="warn">restart Claude to use {c.version}</Badge>}</dd>
+            <dt className="text-neutral-500">Latest release</dt><dd>{c.latest || "not checked yet"}</dd>
+            {c.note && <><dt className="text-neutral-500">Last result</dt><dd className="break-words">{c.note}</dd></>}
+            <dt className="text-neutral-500">Reported</dt><dd>{ago(new Date(c.reported_at * 1000).toISOString())}</dd>
+          </dl>
+        ) : <p className="text-sm text-neutral-500">The workspace has not reported its Claude Code version yet. It does so a minute after it starts; workspaces created before this feature need a redeploy of the newer image first.</p>}
+        {queued && <p className="text-sm text-neutral-600">Queued: {queued}. The workspace picks it up within a minute.</p>}
+        {admin && (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy || !running} onClick={() => run({ action: "update" })}>Update Claude</Button>
+              <Button disabled={busy || !running} onClick={() => run({ action: "check" })}>Check for updates</Button>
+              <Button disabled={busy || !running} onClick={async () => {
+                if (await confirmDialog({ title: "Restart Claude?", message: "The current Claude session in the terminal ends and starts again with --continue, which resumes the last conversation. Anything Claude is doing right now is interrupted.", confirmLabel: "Restart Claude", danger: true })) run({ action: "restart" });
+              }}>Restart Claude</Button>
+            </div>
+            <div className="flex items-center gap-3 text-sm"><Toggle checked={!w.config.no_claude_update} label="Keep Claude Code up to date" onChange={(v) => run({ keep_updated: v })} />
+              <span>Keep Claude Code up to date <span className="text-neutral-500">(when the workspace starts, and with the server's update schedule when one is set)</span></span></div>
+            <div className="flex items-center gap-3 text-sm"><Toggle checked={!!w.config.auto_relaunch} label="Relaunch Claude when it exits" onChange={(v) => run({ auto_relaunch: v })} />
+              <span>Relaunch Claude when it exits <span className="text-neutral-500">(with --continue, e.g. after /exit; Ctrl+C in the terminal during the countdown leaves a shell)</span></span></div>
+          </>
+        )}
+        {error && <ErrorNote>{error}</ErrorNote>}
+      </div>
     </Card>
   );
 }

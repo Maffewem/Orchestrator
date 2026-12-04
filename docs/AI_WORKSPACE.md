@@ -4,6 +4,16 @@ An AI workspace is a worker that runs [Claude Code](https://docs.claude.com/en/d
 
 It is **off by default** and self-contained: it can be switched off in Settings, or removed by reverting one pull request (see [Removing it](#removing-it)).
 
+## Claude Code updates and restarts
+
+Claude Code is installed in the image with npm, which a non-root user cannot update in place, so `ws-claude` (in the image) installs newer releases into the `<name>-claude` volume (`.claude/cli`), ahead of the image's copy on `PATH`. Claude's own in-process updater is switched off (`DISABLE_AUTOUPDATER=1`).
+
+* **Keep Claude Code up to date** (per workspace, on by default): updates when the workspace starts, and with the server's update schedule (Settings, Updates) when one is set. Without a schedule it updates on start only.
+* **Update Claude**, **Check for updates** and **Restart Claude** buttons on the workspace Overview. The page shows the installed version, the version the running session started with, and the latest release. An update never touches a running session; the page says when a restart is needed. **Restart Claude** ends the session and starts `claude --continue`, so the last conversation resumes.
+* **Relaunch Claude when it exits** (off by default): after `/exit` the session restarts with `claude --continue` after a 3 second countdown; Ctrl+C during it leaves a shell. Three exits within seconds in a row stop the relaunching. Off, an exit leaves a shell where `claude --continue` resumes.
+* The container reports to `POST /api/workspace/claude` every minute and collects settings and queued actions in the reply, so none of this needs a redeploy or a newer device agent. An image built before this change needs one redeploy first (re-pull the image) to gain it.
+* An image newer than the volume copy wins, so rebuilding the image never leaves Claude older.
+
 ## Turning it on
 
 Settings, then **AI workspaces (Beta)**, then the switch. Or set `ORCH_AI_WORKSPACE=1` on the server, which overrides the switch (`0` forces it off). While it is off, every `/api/ai-workspaces` and `/api/workspace` route answers 404, the sidebar entry is hidden, and workspace keys are refused.
@@ -68,4 +78,4 @@ The migration is additive (four new tables, no changed columns), so an older ser
 
 ## Not tested live
 
-Nothing here has run against real Docker, an arm64 device, or the Claude CLI yet: container creation with `NanoCpus` and `Privileged`, the private network, the socket-proxy and Docker-in-Docker sidecars, tmux attach through the dashboard shell, the `docker.sock` group handling, and the workspace image build on arm64 (CI only builds amd64 on pull requests; the arm64 image is built on publish).
+Nothing here has run against real Docker (the Claude update, restart and relaunch script was only exercised against fake `claude`, `npm` and server stand-ins), an arm64 device, or the Claude CLI yet: container creation with `NanoCpus` and `Privileged`, the private network, the socket-proxy and Docker-in-Docker sidecars, tmux attach through the dashboard shell, the `docker.sock` group handling, and the workspace image build on arm64 (CI only builds amd64 on pull requests; the arm64 image is built on publish).

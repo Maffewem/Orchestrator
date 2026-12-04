@@ -6,12 +6,16 @@ cd "$HOME/workspace"
 
 # With the host's Docker socket mounted, join the group that owns it. A tmux server started
 # through sg carries that group into every window it opens.
-START=(tmux new-session -d -s claude -c "$HOME/workspace" "claude; exec bash")
+START=(tmux new-session -d -s claude -c "$HOME/workspace" "ws-claude run")
 if [ -S /var/run/docker.sock ]; then
   if sudo /usr/local/bin/ws-docker-group; then
-    START=(sg dockersock -c "tmux new-session -d -s claude -c '$HOME/workspace' 'claude; exec bash'")
+    START=(sg dockersock -c "tmux new-session -d -s claude -c '$HOME/workspace' 'ws-claude run'")
   fi
 fi
+
+# Use the newest Claude Code (updating it first unless that is switched off) and keep it current.
+ws-claude start || true
+ws-claude loop &
 
 # Describe the setup once, for people and for Claude, without overwriting edits.
 if [ ! -f "$HOME/workspace/CLAUDE.md" ] && [ -n "${ORCH_URL:-}" ]; then

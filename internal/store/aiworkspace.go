@@ -77,6 +77,25 @@ type WorkspaceConfig struct {
 	Image     string `json:"image"`
 	// Credential names the environment variable that holds the Claude credential.
 	Credential string `json:"credential"`
+	// Claude Code upkeep (see internal/server/aiworkspace_claude.go). Updating is on unless switched off.
+	NoClaudeUpdate bool `json:"no_claude_update,omitempty"`
+	// AutoRelaunch restarts `claude --continue` inside the session when Claude exits.
+	AutoRelaunch bool `json:"auto_relaunch,omitempty"`
+	// ClaudeRequest is an action (check, update or restart) waiting for the container to collect.
+	ClaudeRequest string `json:"claude_request,omitempty"`
+	// Claude is what the container last reported about its Claude Code install.
+	Claude *ClaudeStatus `json:"claude,omitempty"`
+}
+
+// ClaudeStatus is the container's own report of its Claude Code install.
+type ClaudeStatus struct {
+	Version    string `json:"version"`           // installed (what the next start runs)
+	Running    string `json:"running,omitempty"` // what the current session was started with
+	Latest     string `json:"latest,omitempty"`  // newest release the container could see
+	State      string `json:"state"`             // idle, updating, failed
+	Note       string `json:"note,omitempty"`
+	ReportedAt int64  `json:"reported_at"`
+	UpdatedAt  int64  `json:"updated_at,omitempty"`
 }
 
 type AIWorkspace struct {

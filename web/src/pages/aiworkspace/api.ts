@@ -12,6 +12,10 @@ export interface WSConfig {
   network?: string;
   image: string;
   credential: string;
+  no_claude_update?: boolean;
+  auto_relaunch?: boolean;
+  claude_request?: string;
+  claude?: { version: string; running?: string; latest?: string; state: string; note?: string; reported_at: number; updated_at?: number };
 }
 
 export interface Workspace {
@@ -76,6 +80,7 @@ export const aiApi = {
   update: (id: string, b: Partial<WSCreate>) => request<Workspace>("PATCH", `/api/ai-workspaces/${id}`, b),
   remove: (id: string) => request<void>("DELETE", `/api/ai-workspaces/${id}`),
   terminal: (id: string) => request<{ device_id: string; container: string }>("POST", `/api/ai-workspaces/${id}/terminal`),
+  claude: (id: string, b: { action?: "check" | "update" | "restart"; keep_updated?: boolean; auto_relaunch?: boolean }) => request<Workspace>("POST", `/api/ai-workspaces/${id}/claude`, b),
   audit: (id: string) => request<WSAudit[]>("GET", `/api/ai-workspaces/${id}/audit`),
   approvals: (id: string) => request<WSApproval[]>("GET", `/api/ai-workspaces/${id}/approvals`),
   decide: (id: string, aid: string, decision: "approve" | "deny") => request<WSApproval>("POST", `/api/ai-workspaces/${id}/approvals/${aid}`, { decision }),

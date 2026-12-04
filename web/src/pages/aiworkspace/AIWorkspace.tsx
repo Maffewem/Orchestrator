@@ -165,11 +165,18 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
         </>
       )}
       <Card>
+        <CardHeader title="Read-only access to all projects" subtitle="Lets the workspace see projects it did not create. Off by default." />
+        <div className="flex items-start gap-3 p-5 text-sm">
+          <Toggle checked={!!w.config.read_all} label="Read-only access to all projects" onChange={(v) => apply({ read_all: v }, v ? "read-only access on" : "read-only access off")} />
+          <p className="text-neutral-600">When on, the key can list and read every project, deployment, log and domain. Secret values are hidden, as for a viewer. Changing, deploying or deleting stays limited to projects the workspace created. Turning this on or off is recorded in the audit trail.</p>
+        </div>
+      </Card>
+      <Card>
         <CardHeader title="What the workspace's own key allows" />
         <ul className="space-y-1 p-5 text-sm">
           <li className="flex gap-1.5"><Check className="mt-0.5 size-4 shrink-0 text-ok" />Create projects on this device and deploy, retry and roll back the ones it created</li>
           <li className="flex gap-1.5"><Check className="mt-0.5 size-4 shrink-0 text-ok" />Read and set environment variables of its own projects</li>
-          <li className="flex gap-1.5"><span className="text-bad">✕</span>Anything about projects, devices or settings it did not create (the key is operator-level at most, never admin)</li>
+          <li className="flex gap-1.5"><span className="text-bad">✕</span>Change, deploy or delete projects, devices or settings it did not create (the key is operator-level at most, never admin)</li>
           <li className="flex gap-1.5"><span className="text-bad">✕</span>Host mounts, host networking, privileged mode, Compose or Cloudflare projects, unless an administrator approves each one</li>
         </ul>
       </Card>

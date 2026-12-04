@@ -60,6 +60,7 @@ function CreateWorkspace({ onClose, onCreated }: { onClose: () => void; onCreate
   const [cred, setCred] = useState("");
   const [mode, setMode] = useState<WSMode>("api");
   const [writes, setWrites] = useState(false);
+  const [readAll, setReadAll] = useState(false);
   const [rootOK, setRootOK] = useState("");
   const [cpus, setCpus] = useState("2");
   const [mem, setMem] = useState("2048");
@@ -72,7 +73,7 @@ function CreateWorkspace({ onClose, onCreated }: { onClose: () => void; onCreate
     setError(null);
     try {
       const w = await aiApi.create({
-        name, device_id: device, credential_kind: kind, credential: cred, mode, proxy_writes: writes, confirm_root: rootOK === "root",
+        name, device_id: device, credential_kind: kind, credential: cred, mode, proxy_writes: writes, read_all: readAll, confirm_root: rootOK === "root",
         cpus: Number(cpus) || 0, memory_mb: Number(mem) || 0,
       });
       onCreated(w.id);
@@ -125,6 +126,10 @@ function CreateWorkspace({ onClose, onCreated }: { onClose: () => void; onCreate
               <Field label='Type "root" to confirm'><input className={inputClass} value={rootOK} onChange={(e) => setRootOK(e.target.value.trim())} /></Field>
             </div>
           )}
+        </div>
+        <div className="flex items-start gap-3 rounded-lg border border-neutral-200 p-3">
+          <Toggle checked={readAll} onChange={setReadAll} label="Read-only access to all projects" />
+          <div className="text-sm"><b>Let it see existing projects (read-only)</b><p className="text-xs text-neutral-500">Off by default. When on, the workspace can look at every project, its deployments, logs and domains, with secret values hidden. It can still only change or deploy projects it created.</p></div>
         </div>
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!ready} onClick={submit}>Create workspace</Button></div>

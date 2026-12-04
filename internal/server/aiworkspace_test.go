@@ -316,3 +316,63 @@ func TestProjectEnvViewerMasked(t *testing.T) {
 		t.Fatalf("comments and order must survive: %v", got.Runtime.Env)
 	}
 }
+
+func TestAIWorkspaceReadAll(t *testing.T) {
+	f := newWSFixture(t)
+	f.h.do("PUT", "/api/settings/ai-workspace", adminToken, map[string]any{"enabled": true}, nil)
+	_, ws := f.create(t, "dev", "api", nil)
+	_, other := f.create(t, "other", "api", nil)
+	key := f.key(t, ws)
+	otherKey := f.key(t, other)
+
+	// Off by default.
+	if code := f.h.do("GET", "/api/projects", key, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("list while off: %d", code)
+	}
+	if code := f.h.do("PATCH", "/api/ai-workspaces/"+ws.ID, adminToken, map[string]any{"read_all": true}, nil); code != 200 {
+		t.Fatalf("turn on: %d", code)
+	}
+	if code := f.h.do("GET", "/api/projects", key, nil, nil); code != 200 {
+		t.Fatalf("list: %d", code)
+	}
+	// Another workspace's container is readable, but its key is masked.
+	var env struct {
+		Vars   []struct{ Name, Value string }
+		Masked bool
+	}
+	if code := f.h.do("GET", "/api/projects/"+other.ProjectID+"/env", key, nil, &env); code != 200 || !env.Masked {
+		t.Fatalf("env: %d %+v", code, env)
+	}
+	for _, v := range env.Vars {
+		if v.Value != "" {
+			t.Fatalf("secret leaked: %s", v.Name)
+		}
+	}
+	var ds []struct{ Spec struct{ Env []string } }
+	f.h.do("GET", "/api/projects/"+other.ProjectID+"/deployments", key, nil, &ds)
+	for _, d := range ds {
+		for _, e := range d.Spec.Env {
+			if strings.Contains(e, otherKey) || strings.Contains(e, "sk-ant") {
+				t.Fatalf("deployment env leaked: %s", e)
+			}
+		}
+	}
+	// Writes stay closed.
+	for _, c := range [][2]string{{"PATCH", "/api/projects/" + other.ProjectID}, {"PUT", "/api/projects/" + other.ProjectID + "/env"}, {"DELETE", "/api/projects/" + other.ProjectID}, {"POST", "/api/projects/" + other.ProjectID + "/deployments"}} {
+		if code := f.h.do(c[0], c[1], key, map[string]any{}, nil); code != http.StatusForbidden {
+			t.Fatalf("%s %s: %d", c[0], c[1], code)
+		}
+	}
+	if code := f.h.do("GET", "/api/devices", key, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("devices: %d", code)
+	}
+	var audit []struct{ Action string }
+	f.h.do("GET", "/api/ai-workspaces/"+ws.ID+"/audit", adminToken, nil, &audit)
+	found := false
+	for _, a := range audit {
+		found = found || a.Action == "workspace.read_all"
+	}
+	if !found {
+		t.Fatalf("no audit entry: %v", audit)
+	}
+}

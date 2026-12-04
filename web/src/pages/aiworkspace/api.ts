@@ -6,6 +6,7 @@ export type WSMode = "api" | "proxy" | "dind" | "sock";
 export interface WSConfig {
   mode: WSMode;
   proxy_writes?: boolean;
+  read_all?: boolean;
   cpus?: number;
   memory_mb?: number;
   sidecar_id?: string;
@@ -63,6 +64,7 @@ export interface WSCreate {
   credential: string;
   mode: WSMode;
   proxy_writes?: boolean;
+  read_all?: boolean;
   confirm_root?: boolean;
   cpus?: number;
   memory_mb?: number;

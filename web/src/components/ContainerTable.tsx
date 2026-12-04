@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Archive, FileText, PackagePlus, Play, MoreHorizontal, RotateCw, Trash2, Square, SquareTerminal } from "lucide-react";
 import { api, type Container, type FleetContainer } from "../api";
-import { Button, Empty, StatusDot, Table, Td } from "./ui";
+import { Button, Empty, PopMenu, StatusDot, Table, Td } from "./ui";
 import { cx } from "../lib";
 import { useCan } from "./auth";
 import { LiveLogs, Shell } from "./Streams";
@@ -202,11 +202,7 @@ export default function ContainerTable({
         {canOperate && <Button size="sm" variant="ghost" title="Logs" icon={<FileText className="size-3.5" />} onClick={() => setLogs({ deviceId: dev, c })} />}
         {isAdmin && running && !system && <Button size="sm" variant="ghost" title="Shell" icon={<SquareTerminal className="size-3.5" />} onClick={() => setShell({ deviceId: dev, c })} />}
         {(canOperate || (isAdmin && adoptable(c))) && (
-          <details className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}>
-            <summary className="flex size-7 cursor-pointer list-none items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 [&::-webkit-details-marker]:hidden" title="More actions" aria-label="More actions">
-              <MoreHorizontal className="size-4" />
-            </summary>
-            <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-neutral-200 bg-white p-1 text-sm shadow-lg" onClick={(e) => { (e.currentTarget.parentElement as HTMLDetailsElement).open = false; }}>
+          <PopMenu title="More actions" triggerClassName="flex size-7 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100" trigger={<MoreHorizontal className="size-4" />}>
               {canOperate && c.unstable && !system && (
                 <button
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-neutral-100"
@@ -244,8 +240,7 @@ export default function ContainerTable({
                   <Trash2 className="size-3.5" /> Remove
                 </button>
               )}
-            </div>
-          </details>
+            </PopMenu>
         )}
       </>
     );

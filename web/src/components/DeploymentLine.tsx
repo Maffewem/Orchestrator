@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { copyText } from "../clipboard";
 import { Link, useNavigate } from "react-router";
 import { Check, Copy, GitBranch, MoreHorizontal } from "lucide-react";
 import { api, type Deployment } from "../api";
-import { StatusIcon } from "./ui";
+import { PopMenu, StatusIcon } from "./ui";
 import { ago, cx, duration, span } from "../lib";
 import { useCan } from "./auth";
 import { deploymentTitle } from "../pages/Projects";
@@ -34,17 +34,9 @@ export function versionId(d: Deployment) {
 export function DeploymentLine({ d, live, onChanged, compact }: { d: Deployment; live: boolean; onChanged: () => void; compact?: boolean }) {
   const nav = useNavigate();
   const [copied, setCopied] = useState(false);
-  const menu = useRef<HTMLDetailsElement>(null);
   const canRollback = useCan("operator") && d.status === "succeeded" && !live && !d.preview_id;
   const took = span(d.started_at ?? d.created_at, d.finished_at);
   const hash = d.commit?.sha;
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false;
-    };
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
-  }, []);
   const copy = async () => {
     if (!hash) return;
     if (await copyText(hash)) {
@@ -91,11 +83,7 @@ export function DeploymentLine({ d, live, onChanged, compact }: { d: Deployment;
       </span>
       {!compact && <span className="hidden truncate text-neutral-600 lg:block">{d.commit?.author ? `by ${d.commit.author}` : d.trigger === "manual" ? "by you" : ""}</span>}
       <span className="hidden whitespace-nowrap text-neutral-500 lg:block">{ago(d.created_at)}</span>
-      <details ref={menu} className="relative">
-        <summary className="flex cursor-pointer list-none justify-end rounded p-1 hover:bg-neutral-100" aria-label="Actions">
-          <MoreHorizontal className="size-4" />
-        </summary>
-        <div className="absolute right-0 z-10 mt-1 w-48 rounded-lg border border-neutral-200 bg-white py-1 text-sm shadow-lg">
+      <PopMenu title="Actions" width={192} triggerClassName="flex cursor-pointer justify-end rounded p-1 hover:bg-neutral-100" trigger={<MoreHorizontal className="size-4" />}>
           <Link to={`/deployments/${d.id}`} className="block px-3 py-1.5 hover:bg-neutral-50">View build log</Link>
           {hash && <button onClick={copy} className="block w-full px-3 py-1.5 text-left hover:bg-neutral-50">Copy commit hash</button>}
           {d.commit?.url && <a href={d.commit.url} target="_blank" rel="noreferrer" className="block px-3 py-1.5 hover:bg-neutral-50">Open commit on GitHub</a>}
@@ -126,8 +114,7 @@ export function DeploymentLine({ d, live, onChanged, compact }: { d: Deployment;
               Roll back to this version
             </button>
           )}
-        </div>
-      </details>
+        </PopMenu>
     </div>
   );
 }

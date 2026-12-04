@@ -1,13 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Button, ErrorNote, Toggle } from "../../components/ui";
 import { confirmDialog } from "../../components/dialogs";
 import { usePoll } from "../../lib";
 import { aiApi } from "./api";
 
+const AI_CHANGED = "orch:ai-workspace-changed";
+
 /** True once an administrator has switched AI workspaces on; the sidebar shows the entry only then. */
 export function useAIWorkspaceEnabled(): boolean {
-  const { data } = usePoll(() => aiApi.status().catch(() => null), 60000);
+  const { data, reload } = usePoll(() => aiApi.status().catch(() => null), 60000);
+  // Re-read straight away when the Settings switch changes, so the sidebar updates without a page refresh.
+  useEffect(() => {
+    window.addEventListener(AI_CHANGED, reload);
+    return () => window.removeEventListener(AI_CHANGED, reload);
+  }, [reload]);
   return !!data?.enabled;
 }
 
@@ -23,6 +30,7 @@ export function AIWorkspaceSetting() {
       setError(null);
       await aiApi.setEnabled(on);
       reload();
+      window.dispatchEvent(new Event(AI_CHANGED));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

@@ -20,13 +20,17 @@ RUN usermod -l claude -d /home/claude -m node && groupmod -n claude node \
 COPY ws-entrypoint.sh /usr/local/bin/ws-entrypoint
 COPY ws-docker-group.sh /usr/local/bin/ws-docker-group
 COPY orch.sh /usr/local/bin/orch
+COPY ws-claude.sh /usr/local/bin/ws-claude
 COPY bashrc /home/claude/.bashrc
 COPY tmux.conf /home/claude/.tmux.conf
-RUN chmod 0755 /usr/local/bin/ws-entrypoint /usr/local/bin/ws-docker-group /usr/local/bin/orch && chown claude:claude /home/claude/.bashrc /home/claude/.tmux.conf
+RUN chmod 0755 /usr/local/bin/ws-entrypoint /usr/local/bin/ws-docker-group /usr/local/bin/orch /usr/local/bin/ws-claude && chown claude:claude /home/claude/.bashrc /home/claude/.tmux.conf
 
 USER claude
 WORKDIR /home/claude/workspace
 # Config lives inside the .claude volume so sign-in and settings survive a redeploy.
-ENV HOME=/home/claude CLAUDE_CONFIG_DIR=/home/claude/.claude TERM=xterm-256color
+# Updates install into the .claude volume (see ws-claude), which comes first on PATH. Claude's own
+# in-process updater is off: it cannot write to the image and must not change a session under you.
+ENV HOME=/home/claude CLAUDE_CONFIG_DIR=/home/claude/.claude TERM=xterm-256color \
+    DISABLE_AUTOUPDATER=1 PATH=/home/claude/.claude/cli/bin:$PATH
 VOLUME ["/home/claude/workspace", "/home/claude/.claude"]
 ENTRYPOINT ["/usr/local/bin/ws-entrypoint"]

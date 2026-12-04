@@ -86,7 +86,7 @@ func (s *Server) projectView(ctx context.Context, p *store.Project) (ProjectView
 // who can change or deploy the project anyway.
 func seesSecrets(r *http.Request) bool {
 	id := identityFrom(r)
-	return id != nil && store.RoleRank(id.Role) >= store.RoleRank(store.RoleOperator)
+	return id != nil && !id.MaskSecrets && store.RoleRank(id.Role) >= store.RoleRank(store.RoleOperator)
 }
 
 // maskEnv keeps the names of KEY=value assignments and drops their values (and comments).

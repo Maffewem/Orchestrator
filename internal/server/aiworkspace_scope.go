@@ -35,6 +35,7 @@ const (
 	scopeNone       = iota // no project involved
 	scopeProject           // {id} is a project the workspace must own
 	scopeDeployment        // {id} is a deployment of such a project
+	scopeList              // lists projects; the handler filters to what the workspace may see
 )
 
 var workspaceRoutes = map[string]int{
@@ -42,13 +43,16 @@ var workspaceRoutes = map[string]int{
 	"GET /api/workspace/projects":         scopeNone,
 	"POST /api/workspace/projects":        scopeNone,
 	"GET /api/workspace/approvals":        scopeNone,
+	"GET /api/projects":                   scopeList,
 	"POST /api/workspace/approvals":       scopeNone,
+	"POST /api/workspace/claude":          scopeNone,
 	"GET /api/projects/{id}":              scopeProject,
 	"PATCH /api/projects/{id}":            scopeProject,
 	"DELETE /api/projects/{id}":           scopeProject,
 	"GET /api/projects/{id}/deployments":  scopeProject,
 	"POST /api/projects/{id}/deployments": scopeProject,
 	"GET /api/projects/{id}/env":          scopeProject,
+	"GET /api/projects/{id}/domains":      scopeProject,
 	"PUT /api/projects/{id}/env":          scopeProject,
 	"GET /api/projects/{id}/metrics":      scopeProject,
 	"GET /api/deployments/{id}":           scopeDeployment,
@@ -65,6 +69,19 @@ func (s *Server) workspaceDenied(r *http.Request, pattern string, id *identity) 
 	}
 	ctx := r.Context()
 	detail := r.URL.Path
+	readAll := false
+	if r.Method == http.MethodGet {
+		if ws, err := s.store.GetAIWorkspace(ctx, id.Workspace); err == nil {
+			readAll = ws.Config.ReadAll
+		}
+	}
+	if kind == scopeList {
+		if !readAll {
+			return "this workspace can only list its own projects (GET /api/workspace/projects); an administrator can turn on read-only access to all projects"
+		}
+		id.MaskSecrets = true
+		return ""
+	}
 	switch kind {
 	case scopeProject, scopeDeployment:
 		pid := r.PathValue("id")
@@ -76,6 +93,10 @@ func (s *Server) workspaceDenied(r *http.Request, pattern string, id *identity) 
 			pid = d.ProjectID
 		}
 		if !s.store.AIWorkspaceOwns(ctx, id.Workspace, pid) {
+			if readAll { // read-only access to every project, secrets masked
+				id.MaskSecrets = true
+				return ""
+			}
 			return "that project was not created by this workspace"
 		}
 		if p, err := s.store.GetProject(ctx, pid); err == nil {
@@ -124,9 +145,9 @@ func (s *Server) handleWorkspaceSelf(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": ws.Name, "device_id": ws.DeviceID, "device_name": dev, "mode": ws.Config.Mode,
-		"cpus": ws.Config.CPUs, "memory_mb": ws.Config.MemoryMB, "projects": s.store.CountAIWorkspaceResources(r.Context(), ws.ID),
+		"read_all": ws.Config.ReadAll, "cpus": ws.Config.CPUs, "memory_mb": ws.Config.MemoryMB, "projects": s.store.CountAIWorkspaceResources(r.Context(), ws.ID),
 		"can":    []string{"create and manage its own projects (POST /api/workspace/projects)", "read and set their environment (PUT /api/projects/{id}/env)", "deploy, retry and roll back its projects", "ask an administrator to approve host-level options (POST /api/workspace/approvals)"},
-		"cannot": []string{"touch projects it did not create", "mount host folders, use host networking or privileged mode without approval", "manage keys, webhooks or accounts"},
+		"cannot": []string{"change, deploy or delete projects it did not create", "mount host folders, use host networking or privileged mode without approval", "manage keys, webhooks or accounts"},
 	})
 }
 

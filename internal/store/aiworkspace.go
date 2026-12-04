@@ -68,15 +68,26 @@ const (
 type WorkspaceConfig struct {
 	Mode string `json:"mode"`
 	// ProxyWrites lets the proxy mode change containers, not only read them.
-	ProxyWrites bool    `json:"proxy_writes,omitempty"`
-	CPUs        float64 `json:"cpus,omitempty"`
-	MemoryMB    int     `json:"memory_mb,omitempty"`
+	ProxyWrites bool `json:"proxy_writes,omitempty"`
+	// ReadAll lets the workspace's key read every project (secrets masked). Writes stay limited to
+	// the projects it created.
+	ReadAll  bool    `json:"read_all,omitempty"`
+	CPUs     float64 `json:"cpus,omitempty"`
+	MemoryMB int     `json:"memory_mb,omitempty"`
 	// Sidecar is the project that runs the socket proxy or the Docker-in-Docker daemon.
 	SidecarID string `json:"sidecar_id,omitempty"`
 	Network   string `json:"network,omitempty"`
 	Image     string `json:"image"`
 	// Credential names the environment variable that holds the Claude credential.
 	Credential string `json:"credential"`
+	// Claude Code upkeep (see internal/server/aiworkspace_claude.go). Updating is on unless switched off.
+	NoClaudeUpdate bool `json:"no_claude_update,omitempty"`
+	// AutoRelaunch restarts `claude --continue` inside the session when Claude exits.
+	AutoRelaunch bool `json:"auto_relaunch,omitempty"`
+	// ClaudeRequest is an action (check, update or restart) waiting for the container to collect.
+	ClaudeRequest string `json:"claude_request,omitempty"`
+	// Claude is what the container last reported about its Claude Code install.
+	Claude *ClaudeStatus `json:"claude,omitempty"`
 	// Cluster is how the workspace takes part in clustering. The zero value changes nothing.
 	Cluster WorkspaceCluster `json:"cluster,omitempty"`
 }
@@ -96,6 +107,17 @@ type WorkspaceCluster struct {
 	StartEmpty bool `json:"start_empty,omitempty"`
 	// Replicate gives every project the workspace creates an independent copy on each other allowed device.
 	Replicate bool `json:"replicate,omitempty"`
+}
+
+// ClaudeStatus is the container's own report of its Claude Code install.
+type ClaudeStatus struct {
+	Version    string `json:"version"`           // installed (what the next start runs)
+	Running    string `json:"running,omitempty"` // what the current session was started with
+	Latest     string `json:"latest,omitempty"`  // newest release the container could see
+	State      string `json:"state"`             // idle, updating, failed
+	Note       string `json:"note,omitempty"`
+	ReportedAt int64  `json:"reported_at"`
+	UpdatedAt  int64  `json:"updated_at,omitempty"`
 }
 
 type AIWorkspace struct {

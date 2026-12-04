@@ -741,6 +741,7 @@ func (s *Server) scheduleTick(ctx context.Context, now time.Time) {
 	s.event(ctx, "", "info", "update.scheduled", "Scheduled update check started")
 	// Tunnels first: their commands are stored, so they survive a server restart below.
 	s.tunnelUpdatePass(ctx, now)
+	s.claudeUpdatePass(ctx) // AI workspaces: Claude Code installs into their volume, nothing restarts
 	if s.applyServerUpdate(ctx, sch.Agents, "") {
 		return // the server restarts; agents follow once it is back
 	}

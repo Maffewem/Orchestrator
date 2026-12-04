@@ -6,12 +6,17 @@ export type WSMode = "api" | "proxy" | "dind" | "sock";
 export interface WSConfig {
   mode: WSMode;
   proxy_writes?: boolean;
+  read_all?: boolean;
   cpus?: number;
   memory_mb?: number;
   sidecar_id?: string;
   network?: string;
   image: string;
   credential: string;
+  no_claude_update?: boolean;
+  auto_relaunch?: boolean;
+  claude_request?: string;
+  claude?: { version: string; running?: string; latest?: string; state: string; note?: string; reported_at: number; updated_at?: number };
   cluster?: WSCluster;
 }
 
@@ -59,6 +64,7 @@ export interface Workspace {
   projects: number;
   pending_approvals: number;
   container?: string;
+  container_id?: string;
 }
 
 export interface WSStatus {
@@ -94,6 +100,7 @@ export interface WSCreate {
   credential: string;
   mode: WSMode;
   proxy_writes?: boolean;
+  read_all?: boolean;
   confirm_root?: boolean;
   cpus?: number;
   memory_mb?: number;
@@ -111,6 +118,7 @@ export const aiApi = {
   setEnv: (id: string, env: string[]) => request<{ env: string[] }>("PUT", `/api/ai-workspaces/${id}/env`, { env }),
   remove: (id: string) => request<void>("DELETE", `/api/ai-workspaces/${id}`),
   terminal: (id: string) => request<{ device_id: string; container: string }>("POST", `/api/ai-workspaces/${id}/terminal`),
+  claude: (id: string, b: { action?: "check" | "update" | "restart"; keep_updated?: boolean; auto_relaunch?: boolean }) => request<Workspace>("POST", `/api/ai-workspaces/${id}/claude`, b),
   audit: (id: string) => request<WSAudit[]>("GET", `/api/ai-workspaces/${id}/audit`),
   approvals: (id: string) => request<WSApproval[]>("GET", `/api/ai-workspaces/${id}/approvals`),
   decide: (id: string, aid: string, decision: "approve" | "deny") => request<WSApproval>("POST", `/api/ai-workspaces/${id}/approvals/${aid}`, { decision }),

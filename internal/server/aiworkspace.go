@@ -84,6 +84,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("DELETE /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleDeleteAIWorkspace))
 	reg("PUT /api/ai-workspaces/{id}/cluster", store.RoleAdmin, on(s.handleSetWorkspaceCluster))
 	reg("POST /api/ai-workspaces/{id}/terminal", store.RoleAdmin, on(s.handleAIWorkspaceTerminal))
+	reg("POST /api/ai-workspaces/{id}/claude", store.RoleAdmin, on(s.handleAIWorkspaceClaude))
 	reg("GET /api/ai-workspaces/{id}/audit", store.RoleViewer, on(s.handleAIWorkspaceAudit))
 	reg("GET /api/ai-workspaces/{id}/approvals", store.RoleViewer, on(s.handleListAIApprovals))
 	reg("POST /api/ai-workspaces/{id}/approvals/{aid}", store.RoleAdmin, on(s.handleDecideAIApproval))
@@ -93,6 +94,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("POST /api/workspace/projects", store.RoleOperator, on(s.handleWorkspaceCreateProject))
 	reg("GET /api/workspace/approvals", store.RoleOperator, on(s.handleWorkspaceApprovals))
 	reg("POST /api/workspace/approvals", store.RoleOperator, on(s.handleWorkspaceRequestApproval))
+	reg("POST /api/workspace/claude", store.RoleOperator, on(s.handleWorkspaceClaude))
 }
 
 // --- feature flag ---
@@ -163,6 +165,9 @@ type wsView struct {
 	Projects  int            `json:"projects"`
 	Pending   int            `json:"pending_approvals"`
 	Container string         `json:"container,omitempty"`
+	// ContainerID is the workspace container's current ID on its device (empty when it does not
+	// exist yet); the dashboard needs it to start, stop and restart the workspace.
+	ContainerID string `json:"container_id,omitempty"`
 }
 
 func (s *Server) wsView(ctx context.Context, w *store.AIWorkspace) wsView {
@@ -186,7 +191,7 @@ func (s *Server) wsView(ctx context.Context, w *store.AIWorkspace) wsView {
 			v.State = "stopped"
 			for _, c := range d.Containers {
 				if c.Name == v.Container {
-					v.State = c.State
+					v.State, v.ContainerID = c.State, c.ID
 				}
 			}
 		}
@@ -249,6 +254,7 @@ type wsInput struct {
 	Credential     string  `json:"credential"`
 	Mode           string  `json:"mode"`
 	ProxyWrites    bool    `json:"proxy_writes"`
+	ReadAll        bool    `json:"read_all"`     // read-only access to every project
 	ConfirmRoot    bool    `json:"confirm_root"` // required for mode "sock"
 	CPUs           float64 `json:"cpus"`
 	MemoryMB       int     `json:"memory_mb"`
@@ -348,7 +354,7 @@ func (s *Server) handleCreateAIWorkspace(w http.ResponseWriter, r *http.Request)
 	}
 	ctx := r.Context()
 	who := actorName(r)
-	cfg := store.WorkspaceConfig{Mode: in.Mode, ProxyWrites: in.ProxyWrites, CPUs: in.CPUs, MemoryMB: in.MemoryMB, Image: image, Credential: envName}
+	cfg := store.WorkspaceConfig{Mode: in.Mode, ProxyWrites: in.ProxyWrites, ReadAll: in.ReadAll, CPUs: in.CPUs, MemoryMB: in.MemoryMB, Image: image, Credential: envName}
 	ws := &store.AIWorkspace{Name: in.Name, DeviceID: d.ID, Config: cfg, CreatedBy: who}
 	if err := s.store.CreateAIWorkspace(ctx, ws); errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "a workspace with that name already exists")
@@ -382,7 +388,7 @@ func (s *Server) handleCreateAIWorkspace(w http.ResponseWriter, r *http.Request)
 		fail(http.StatusBadRequest, err)
 		return
 	}
-	s.auditWorkspace(ctx, ws, who, "workspace.created", fmt.Sprintf("created on %s, access mode %s", d.Name, cfg.Mode))
+	s.auditWorkspace(ctx, ws, who, "workspace.created", fmt.Sprintf("created on %s, access mode %s%s", d.Name, cfg.Mode, map[bool]string{true: ", read-only access to all projects", false: ""}[cfg.ReadAll]))
 	s.event(ctx, d.ID, "warning", "aiworkspace.created", fmt.Sprintf("%s created AI workspace %s (access mode %s)", who, ws.Name, cfg.Mode))
 	writeJSON(w, http.StatusCreated, s.wsView(ctx, ws))
 }
@@ -551,6 +557,7 @@ func (s *Server) handleUpdateAIWorkspace(w http.ResponseWriter, r *http.Request)
 	var in struct {
 		Mode           *string  `json:"mode"`
 		ProxyWrites    *bool    `json:"proxy_writes"`
+		ReadAll        *bool    `json:"read_all"`
 		ConfirmRoot    bool     `json:"confirm_root"`
 		CPUs           *float64 `json:"cpus"`
 		MemoryMB       *int     `json:"memory_mb"`
@@ -561,7 +568,26 @@ func (s *Server) handleUpdateAIWorkspace(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cfg := ws.Config
+	// Read-only access to all projects is only a server-side rule, so changing it never restarts the workspace.
+	if in.ReadAll != nil && *in.ReadAll != cfg.ReadAll {
+		ws.Config.ReadAll = *in.ReadAll
+		if err := s.store.UpdateAIWorkspace(r.Context(), ws); err != nil {
+			s.internal(w, err)
+			return
+		}
+		state := "off"
+		if ws.Config.ReadAll {
+			state = "on"
+		}
+		s.auditWorkspace(r.Context(), ws, actorName(r), "workspace.read_all", "read-only access to all projects turned "+state)
+		s.event(r.Context(), ws.DeviceID, "warning", "aiworkspace.updated", fmt.Sprintf("%s turned read-only access to all projects %s for AI workspace %s", actorName(r), state, ws.Name))
+		cfg = ws.Config
+	}
 	probe := wsInput{Mode: cfg.Mode, ProxyWrites: cfg.ProxyWrites, CPUs: cfg.CPUs, MemoryMB: cfg.MemoryMB, ConfirmRoot: in.ConfirmRoot}
+	if in.Mode == nil && in.ProxyWrites == nil && in.CPUs == nil && in.MemoryMB == nil && in.Credential == "" {
+		writeJSON(w, http.StatusOK, s.wsView(r.Context(), ws))
+		return
+	}
 	if in.Mode != nil {
 		probe.Mode = *in.Mode
 	}

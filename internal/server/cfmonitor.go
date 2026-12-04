@@ -35,6 +35,10 @@ type cfStatus struct {
 	URL        string   `json:"url,omitempty"`
 	DefaultURL string   `json:"default_url,omitempty"`
 	Domains    []string `json:"domains,omitempty"`
+	// CustomDomains lists every custom domain and route with its status, read from Cloudflare.
+	CustomDomains []cfRemoteDomain `json:"custom_domains,omitempty"`
+	// DomainsNote says why the custom domains could not be read (usually a missing token permission).
+	DomainsNote string `json:"domains_note,omitempty"`
 	// Latest is the newest deployment Cloudflare knows of.
 	LatestID string `json:"latest_id,omitempty"`
 	LatestAt string `json:"latest_at,omitempty"`
@@ -112,6 +116,7 @@ func (s *Server) cfPollProject(ctx context.Context, p *store.Project) *cfStatus 
 		rem := s.cfFetchRemote(ctx, tok, acct, t, st.Name)
 		s.saveCFRemote(ctx, p.ID, rem)
 		st.DefaultURL = st.URL
+		st.CustomDomains, st.DomainsNote = rem.Domains, rem.Notes["domains"]
 		if h := cfVisitHost(rem.Domains); h != "" {
 			st.URL = "https://" + h
 		}

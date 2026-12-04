@@ -424,6 +424,10 @@ export interface CloudflareStatus {
   /** Where to visit it: the custom domain when it has an active one. */
   default_url?: string;
   domains?: string[];
+  /** Every custom domain and route with its status, as read from Cloudflare. */
+  custom_domains?: { host: string; kind: "custom-domain" | "route" | "pages-domain"; status?: string; detail?: string }[];
+  /** Why the custom domains could not be read, usually a missing token permission. */
+  domains_note?: string;
   latest_id?: string;
   latest_at?: string;
   requests: number;

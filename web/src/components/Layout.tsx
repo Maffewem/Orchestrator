@@ -4,6 +4,7 @@ import { Activity, Archive, Bot, Boxes, Plug, RefreshCw, ChevronRight, LayoutDas
 import { api, type Device, type Me, type FleetContainer, type Project } from "../api";
 import { cx, usePoll, useStaleData } from "../lib";
 import { useMe } from "./auth";
+import TerminalWindowHost from "./TerminalWindow";
 import { getTheme, setTheme, type ThemeChoice } from "../theme";
 import { useAIWorkspaceEnabled } from "../pages/aiworkspace/Setting";
 
@@ -283,6 +284,7 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
             {me?.role === "admin" && <MoveBanner />}
             <Outlet />
           </main>
+          {me?.role === "admin" && <TerminalWindowHost user={me.username} />}
         </div>
       </div>
       <nav

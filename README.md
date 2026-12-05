@@ -1,16 +1,18 @@
 # Orchestrator
 
-**A self-hosted manager for fleets of Raspberry Pis, VMs and servers, with a dashboard modelled on Cloudflare Workers & Pages.**
+**One dashboard for every Raspberry Pi, VM and server you own.**
 
-Think of Portainer across many machines: one control plane, a small agent on every device, and a web dashboard where you deploy, watch and manage everything. Projects deploy from GitHub or a container image, each deployment has a step-by-step timeline with timestamped logs, and every device reports its health, containers, IP addresses and ports.
+Orchestrator is a self-hosted, Portainer-style manager for a fleet of machines, with a dashboard modelled on Cloudflare Workers & Pages. Push to GitHub and your project is built and deployed on the device you chose. Every deployment shows a step timeline and timestamped logs, and every device reports its health, containers, IP addresses and ports.
 
-Everything is managed from the dashboard. The only command you run by hand is the one-line agent install on each new device.
+No cloud account, no per-seat pricing, no port forwarding. A small agent on each device connects out to your server, and everything is managed from the web. The only command you run by hand is the one-line agent install.
 
-> **Status.** Orchestrator is under active development. Stable (`main`) and Beta (`dev`) channels are published; see [Release channels](#release-channels) and [What is Beta or untested](#what-is-beta-or-untested-live) before relying on a feature in production.
+![A deployment in Orchestrator: step timeline (Initializing, Pulling image, Deploying, Verifying) with timestamped logs and a Retry button](docs/images/deployment.png)
+
+> **Status.** Under active development. Stable (`main`) and Beta (`dev`) channels are published. Several features are Beta or not yet tested on real infrastructure; see [What is Beta or untested live](#what-is-beta-or-untested-live).
 
 ## Contents
 
-- [Features](#features)
+- [What you get](#what-you-get)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
@@ -21,7 +23,7 @@ Everything is managed from the dashboard. The only command you run by hand is th
 - [Development](#development)
 - [Documentation](#documentation)
 
-## Features
+## What you get
 
 **Deploying**
 - **GitHub push-to-deploy** through a signed webhook, with 60-second polling as a fallback for servers GitHub cannot reach.
@@ -41,6 +43,8 @@ Everything is managed from the dashboard. The only command you run by hand is th
 - **Disks:** list, partition, format and mount disks and network shares from the dashboard, with typed confirmation for destructive actions.
 - **Hardware helpers:** identify a device by blinking an LED, and Compute Blade support (fan and LED control).
 - **Rebuild from a gold image** with enrolment tokens for devices that rejoin the pool by themselves (see [docs/REBUILD.md](docs/REBUILD.md)).
+
+![Per-worker metrics: CPU, memory, network, disk and processes over the last hour to 30 days](docs/images/metrics.png)
 
 **Networking and domains**
 - **Domains:** set a base domain and every project gets `name.<base>`, plus custom domains and path routes. Each device runs its own Caddy proxy with automatic certificates.
@@ -98,7 +102,21 @@ docker run -d --name orchestrator --restart unless-stopped -p 8080:8080 -p 8443:
 docker logs orchestrator   # copy the admin token printed on first start
 ```
 
-Or build from a clone with `docker compose up -d`, then `docker compose logs orchestrator` for the token.
+Or with Docker Compose from a clone:
+
+```sh
+git clone https://github.com/Maffewem/Orchestrator && cd Orchestrator
+docker compose up -d
+docker compose logs orchestrator   # copy the admin token
+```
+
+Or without Docker, as a binary (needs Go and Node.js; see the [full guide](docs/GUIDE.md) for a systemd unit):
+
+```sh
+make all && ./bin/orchestrator-server -downloads bin/downloads
+```
+
+To try the Beta channel on a separate server, add `--channel beta` to the installer.
 
 Open `http://<server>:8080`, sign in with the admin token, then:
 

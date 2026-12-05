@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Check, SquareTerminal, Trash2 } from "lucide-react";
 import { useCrumbs } from "../../components/Layout";
 import EnvEditor from "../../components/EnvEditor";
@@ -12,6 +12,7 @@ import { aiApi, type WSMode, type Workspace } from "./api";
 import { MODES } from "./modes";
 import PowerControls from "../../components/PowerControls";
 import { WorkspaceClusterSettings } from "./ClusterCard";
+import SSHCard from "./SSHCard";
 
 type Tab = "overview" | "terminal" | "permissions" | "projects" | "approvals" | "activity";
 
@@ -19,7 +20,8 @@ export default function AIWorkspacePage() {
   const { id = "" } = useParams();
   const me = useMe();
   const nav = useNavigate();
-  const [tab, setTab] = useState<Tab>("overview");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(params.get("tab") === "terminal" ? "terminal" : "overview");
   const data = usePoll(() => aiApi.get(id), 8000, [id]);
   const w = data.data?.workspace;
   useCrumbs([{ label: "AI workspaces", to: "/ai-workspaces" }, { label: w?.name ?? "…" }]);
@@ -38,7 +40,7 @@ export default function AIWorkspacePage() {
         back={{ to: "/ai-workspaces", label: "AI workspaces" }}
         title={<span className="flex items-center gap-3">{w.name}<Badge tone={w.state === "running" ? "ok" : "neutral"}>{w.state}</Badge><Badge tone="info">Beta</Badge></span>}
         description={`${w.device_name ?? w.device_id} · ${MODES.find((m) => m.id === w.config.mode)?.title}`}
-        actions={admin ? <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={remove}>Delete</Button> : undefined}
+        actions={admin ? <div className="flex gap-2"><Button variant="primary" icon={<SquareTerminal className="size-4" />} disabled={w.state !== "running"} onClick={() => setTab("terminal")}>Open terminal</Button><Button variant="danger" icon={<Trash2 className="size-4" />} onClick={remove}>Delete</Button></div> : undefined}
       />
       {w.pending_approvals > 0 && tab !== "approvals" && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
@@ -223,6 +225,7 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
           <p className="text-neutral-600">When on, the key can list and read every project, deployment, log and domain. Secret values are hidden, as for a viewer. Changing, deploying or deleting stays limited to projects the workspace created. Turning this on or off is recorded in the audit trail.</p>
         </div>
       </Card>
+      {admin && <SSHCard w={w} onChanged={onChanged} />}
       <Card>
         <CardHeader title="What the workspace's own key allows" />
         <ul className="space-y-1 p-5 text-sm">

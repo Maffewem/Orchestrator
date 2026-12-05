@@ -41,7 +41,7 @@ export default function AIWorkspacesPage() {
                 <Td>{MODES.find((m) => m.id === w.config.mode)?.title ?? w.config.mode}</Td>
                 <Td>{w.projects}{w.pending_approvals > 0 && <Badge tone="warn">{w.pending_approvals} waiting</Badge>}</Td>
                 <Td><Badge tone={w.state === "running" ? "ok" : w.state === "missing" ? "bad" : "neutral"}>{w.state}</Badge></Td>
-                <Td><Link to={`/ai-workspaces/${w.id}`}><Button size="sm">Open</Button></Link></Td>
+                <Td><div className="flex gap-1"><Link to={`/ai-workspaces/${w.id}`}><Button size="sm">Open</Button></Link>{admin && w.state === "running" && <Link to={`/ai-workspaces/${w.id}?tab=terminal`}><Button size="sm" variant="primary">Terminal</Button></Link>}</div></Td>
               </tr>
             ))}
           </Table>

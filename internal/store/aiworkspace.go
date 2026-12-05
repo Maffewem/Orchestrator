@@ -90,6 +90,19 @@ type WorkspaceConfig struct {
 	Claude *ClaudeStatus `json:"claude,omitempty"`
 	// Cluster is how the workspace takes part in clustering. The zero value changes nothing.
 	Cluster WorkspaceCluster `json:"cluster,omitempty"`
+	// SSH is the optional key-only SSH server inside the workspace. Nil or disabled means no sshd.
+	SSH *WorkspaceSSH `json:"ssh,omitempty"`
+}
+
+// WorkspaceSSH is the opt-in SSH access to a workspace's tmux session.
+type WorkspaceSSH struct {
+	Enabled bool `json:"enabled"`
+	// Port is the host port that forwards to sshd in the container.
+	Port int `json:"port"`
+	// LAN publishes the port on every interface; otherwise it is bound to 127.0.0.1 (for a tunnel).
+	LAN bool `json:"lan,omitempty"`
+	// Keys are the public keys that may sign in. There is no password login.
+	Keys []string `json:"keys,omitempty"`
 }
 
 // WorkspaceCluster is a workspace's clustering choices. AllowedDevices is both the failover

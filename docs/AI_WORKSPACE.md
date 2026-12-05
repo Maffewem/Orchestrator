@@ -73,6 +73,14 @@ Limits, stated plainly: a running Claude session cannot migrate, so a failover r
 
 Removal: the clustering code is `internal/server/aiworkspace_cluster.go`, `web/src/pages/aiworkspace/ClusterCard.tsx` and a few hook lines (the `cluster` section of the workspace config, the placement check in `handleWorkspaceCreateProject`, `syncWorkspacePlacement` in the cluster sweep and the Cluster page section). Policies already written stay as ordinary per-worker cluster settings.
 
+## Terminal shortcuts and SSH
+
+**Browser terminal.** An **Open terminal** button sits in the workspace header and, for running workspaces, in the workspace list; `/ai-workspaces/<id>?tab=terminal` opens it directly. It is the administrator-only shell, attached to the `claude` tmux session.
+
+**SSH (optional, off by default).** Under Permissions, **SSH** runs `sshd` inside the workspace image as the workspace user (not root) on container port 2222, published on a host port you choose. Key-only (public keys you paste; keys with options such as `command=` are refused), no password login, no port/agent/X11 forwarding, root login off. Every session is forced into `tmux new-session -A -s claude`, the same session as the dashboard terminal, so scp and remote commands do not work. The port is bound to `127.0.0.1` unless **Publish on the network** is chosen. The host key is kept in the `.claude` volume. Turning it on or off, and changing keys or port, restarts the workspace and is recorded in the audit trail; logins are written to the container's logs (`sshd -e`, `LogLevel VERBOSE`). Administrators only. An image built before this change needs a redeploy to gain `sshd`.
+
+**Behind Cloudflare Zero Trust.** Browser terminal: put an Access application with your SSO policy on the dashboard hostname; Orchestrator's own administrator check still applies on top. SSH: keep it on localhost, add a tunnel public hostname with service `ssh://localhost:<port>` (use the device's address if the tunnel runs in a container), add an Access application for that hostname, and connect with `ProxyCommand cloudflared access ssh --hostname %h`. The card shows the `~/.ssh/config` snippet. Cloudflare-issued short-lived SSH certificates are not built (later option). Not tested live.
+
 ## Audit trail
 
 Each workspace has an **Activity** tab. Everything done with the workspace's key is recorded as actor `workspace` (and the global Activity log names it `workspace:<name>`); changes by people, including opening the terminal and approving or denying requests, are recorded under their name. The trail keeps the latest 1000 entries per workspace.

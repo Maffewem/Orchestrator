@@ -17,6 +17,9 @@ fi
 ws-claude start || true
 ws-claude loop &
 
+# Optional key-only SSH into the same tmux session; does nothing unless an administrator turned it on.
+ws-sshd &
+
 # Describe the setup once, for people and for Claude, without overwriting edits.
 if [ ! -f "$HOME/workspace/CLAUDE.md" ] && [ -n "${ORCH_URL:-}" ]; then
   cat > "$HOME/workspace/CLAUDE.md" <<EOF

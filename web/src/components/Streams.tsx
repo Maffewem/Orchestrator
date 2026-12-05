@@ -127,9 +127,15 @@ export function LiveLogs({ deviceId, container, name, onClose }: { deviceId: str
  * Administrators only; the server enforces that and records both.
  */
 export function Shell({ deviceId, container, name, onClose }: { deviceId: string; container?: string; name: string; onClose: () => void }) {
+  return <ShellView deviceId={deviceId} container={container} name={name} onClose={onClose} />;
+}
+
+/** Same session as Shell, but without the modal: `bare` renders only the terminal, filling its parent, and reports status upward. */
+export function ShellView({ deviceId, container, name, onClose, bare, onState }: { deviceId: string; container?: string; name: string; onClose: () => void; bare?: boolean; onState?: (s: "connecting" | "live" | "ended") => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"connecting" | "live" | "ended">("connecting");
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => { onState?.(state); }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!host.current) return;
@@ -186,6 +192,14 @@ export function Shell({ deviceId, container, name, onClose }: { deviceId: string
     };
   }, [deviceId, container]);
 
+  if (bare) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-neutral-900">
+        {error && <p className="bg-red-950 px-4 py-2 text-sm text-red-200">{error}</p>}
+        <div className="min-h-0 flex-1 p-2"><div ref={host} className="h-full" /></div>
+      </div>
+    );
+  }
   // Not a Modal: Escape and clicks outside belong to the program in the terminal.
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-10">

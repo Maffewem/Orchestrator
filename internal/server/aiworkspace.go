@@ -84,6 +84,7 @@ func (s *Server) registerAIWorkspace(mux *http.ServeMux) {
 	reg("DELETE /api/ai-workspaces/{id}", store.RoleAdmin, on(s.handleDeleteAIWorkspace))
 	reg("PUT /api/ai-workspaces/{id}/cluster", store.RoleAdmin, on(s.handleSetWorkspaceCluster))
 	reg("POST /api/ai-workspaces/{id}/terminal", store.RoleAdmin, on(s.handleAIWorkspaceTerminal))
+	reg("PUT /api/ai-workspaces/{id}/ssh", store.RoleAdmin, on(s.handleSetWorkspaceSSH))
 	reg("POST /api/ai-workspaces/{id}/claude", store.RoleAdmin, on(s.handleAIWorkspaceClaude))
 	reg("GET /api/ai-workspaces/{id}/audit", store.RoleViewer, on(s.handleAIWorkspaceAudit))
 	reg("GET /api/ai-workspaces/{id}/approvals", store.RoleViewer, on(s.handleListAIApprovals))
@@ -489,6 +490,7 @@ func (s *Server) reconcileWorkspace(ctx context.Context, ws *store.AIWorkspace, 
 		set(k, v)
 	}
 	set("DOCKER_HOST", dockerHost)
+	applyWorkspaceSSH(cfg.SSH, &rt, set)
 	src := store.Source{Type: store.SourceImage, Image: cfg.Image}
 	if main == nil {
 		main = &store.Project{Name: ws.Name, DeviceID: ws.DeviceID, Source: src, Runtime: rt}

@@ -7,11 +7,14 @@ FROM node:22-bookworm-slim
 ARG CLAUDE_CODE_VERSION=latest
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git tmux curl jq ca-certificates openssh-client sudo less procps ripgrep \
+      git tmux curl jq ca-certificates openssh-client openssh-server sudo less procps ripgrep \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+
+# Optional SSH (off unless ORCH_SSH_KEYS is set; see ws-sshd). Debian starts no sshd by itself.
+RUN rm -f /etc/ssh/ssh_host_*_key* && mkdir -p /run/sshd
 
 # The `node` user of the base image becomes the workspace user.
 RUN usermod -l claude -d /home/claude -m node && groupmod -n claude node \
@@ -21,9 +24,10 @@ COPY ws-entrypoint.sh /usr/local/bin/ws-entrypoint
 COPY ws-docker-group.sh /usr/local/bin/ws-docker-group
 COPY orch.sh /usr/local/bin/orch
 COPY ws-claude.sh /usr/local/bin/ws-claude
+COPY ws-sshd.sh /usr/local/bin/ws-sshd
 COPY bashrc /home/claude/.bashrc
 COPY tmux.conf /home/claude/.tmux.conf
-RUN chmod 0755 /usr/local/bin/ws-entrypoint /usr/local/bin/ws-docker-group /usr/local/bin/orch /usr/local/bin/ws-claude && chown claude:claude /home/claude/.bashrc /home/claude/.tmux.conf
+RUN chmod 0755 /usr/local/bin/ws-entrypoint /usr/local/bin/ws-docker-group /usr/local/bin/orch /usr/local/bin/ws-claude /usr/local/bin/ws-sshd && chown claude:claude /home/claude/.bashrc /home/claude/.tmux.conf
 
 USER claude
 WORKDIR /home/claude/workspace

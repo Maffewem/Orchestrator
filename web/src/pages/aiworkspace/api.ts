@@ -18,6 +18,15 @@ export interface WSConfig {
   claude_request?: string;
   claude?: { version: string; running?: string; latest?: string; state: string; note?: string; reported_at: number; updated_at?: number };
   cluster?: WSCluster;
+  ssh?: WSSSH;
+}
+
+/** Optional key-only SSH into the workspace's tmux session. */
+export interface WSSSH {
+  enabled: boolean;
+  port: number;
+  lan?: boolean;
+  keys?: string[];
 }
 
 /** How a workspace takes part in clustering; see docs/AI_WORKSPACE.md. */
@@ -114,6 +123,7 @@ export const aiApi = {
   create: (b: WSCreate) => request<Workspace>("POST", "/api/ai-workspaces", b),
   update: (id: string, b: Partial<WSCreate>) => request<Workspace>("PATCH", `/api/ai-workspaces/${id}`, b),
   setCluster: (id: string, b: WSCluster) => request<Workspace>("PUT", `/api/ai-workspaces/${id}/cluster`, b),
+  setSSH: (id: string, b: { enabled: boolean; port: number; lan: boolean; keys: string[]; confirm_lan?: boolean }) => request<Workspace>("PUT", `/api/ai-workspaces/${id}/ssh`, b),
   getEnv: (id: string) => request<{ env: string[] }>("GET", `/api/ai-workspaces/${id}/env`),
   setEnv: (id: string, env: string[]) => request<{ env: string[] }>("PUT", `/api/ai-workspaces/${id}/env`, { env }),
   remove: (id: string) => request<void>("DELETE", `/api/ai-workspaces/${id}`),

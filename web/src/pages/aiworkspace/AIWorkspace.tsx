@@ -12,6 +12,7 @@ import { aiApi, type WSMode, type Workspace } from "./api";
 import { MODES } from "./modes";
 import PowerControls from "../../components/PowerControls";
 import { WorkspaceClusterSettings } from "./ClusterCard";
+import SSHCard from "./SSHCard";
 
 type Tab = "overview" | "terminal" | "permissions" | "projects" | "approvals" | "activity";
 
@@ -224,6 +225,7 @@ function Permissions({ w, admin, onChanged }: { w: Workspace; admin: boolean; on
           <p className="text-neutral-600">When on, the key can list and read every project, deployment, log and domain. Secret values are hidden, as for a viewer. Changing, deploying or deleting stays limited to projects the workspace created. Turning this on or off is recorded in the audit trail.</p>
         </div>
       </Card>
+      {admin && <SSHCard w={w} onChanged={onChanged} />}
       <Card>
         <CardHeader title="What the workspace's own key allows" />
         <ul className="space-y-1 p-5 text-sm">

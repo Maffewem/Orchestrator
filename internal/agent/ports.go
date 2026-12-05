@@ -16,9 +16,13 @@ func hostPort(m string) (port int, proto string, ok bool) {
 	if base, p, found := strings.Cut(m, "/"); found {
 		m, proto = base, p
 	}
-	host, _, found := strings.Cut(m, ":")
-	if !found {
+	parts := strings.Split(m, ":")
+	if len(parts) < 2 {
 		return 0, proto, false
+	}
+	host := parts[0]
+	if len(parts) == 3 { // ip:host:container
+		host = parts[1]
 	}
 	n, err := strconv.Atoi(host)
 	return n, proto, err == nil && n > 0

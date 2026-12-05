@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Maffewem/Orchestrator/internal/api"
@@ -490,6 +491,15 @@ func (s *Server) reconcileWorkspace(ctx context.Context, ws *store.AIWorkspace, 
 		set(k, v)
 	}
 	set("DOCKER_HOST", dockerHost)
+	// Tell the workspace which numbers are its own container's caps and which are the device's, so
+	// Claude does not mistake the workspace's memory limit for the device's RAM.
+	set("ORCH_LIMIT_MEMORY_MB", strconv.Itoa(cfg.MemoryMB))
+	set("ORCH_LIMIT_CPUS", strconv.FormatFloat(cfg.CPUs, 'f', -1, 64))
+	if dev, err := s.store.GetDevice(ctx, ws.DeviceID); err == nil && dev != nil {
+		set("ORCH_DEVICE_MEMORY_MB", strconv.FormatUint(dev.Host.MemoryTotal>>20, 10))
+		set("ORCH_DEVICE_CPUS", strconv.Itoa(dev.Host.CPUs))
+		set("ORCH_DEVICE_NAME", dev.Name)
+	}
 	applyWorkspaceSSH(cfg.SSH, &rt, set)
 	src := store.Source{Type: store.SourceImage, Image: cfg.Image}
 	if main == nil {

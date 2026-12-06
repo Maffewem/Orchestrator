@@ -5,11 +5,13 @@ import { api } from "../../api";
 import { useCrumbs } from "../../components/Layout";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, SecretInput, Table, Td, Toggle, inputClass } from "../../components/ui";
 import { useMe } from "../../components/auth";
+import { openWorkspaceTerminal } from "../../components/TerminalWindow";
 import { cx, usePoll } from "../../lib";
 import { aiApi, deviceSupportsWorkspaces, type WSMode } from "./api";
 import { MODES } from "./modes";
 
 export default function AIWorkspacesPage() {
+  const [termErr, setTermErr] = useState<string | null>(null);
   useCrumbs([{ label: "AI workspaces" }]);
   const me = useMe();
   const nav = useNavigate();
@@ -33,6 +35,7 @@ export default function AIWorkspacesPage() {
         <Empty icon={<Bot className="size-6" />} title="No workspaces yet">Create one to give Claude a persistent place to build and deploy.</Empty>
       ) : (
         <Card>
+          {termErr && <div className="p-4"><ErrorNote>{termErr}</ErrorNote></div>}
           <Table head={["Workspace", "Device", "Access", "Projects", "Status", ""]}>
             {(list.data ?? []).map((w) => (
               <tr key={w.id}>
@@ -41,7 +44,7 @@ export default function AIWorkspacesPage() {
                 <Td>{MODES.find((m) => m.id === w.config.mode)?.title ?? w.config.mode}</Td>
                 <Td>{w.projects}{w.pending_approvals > 0 && <Badge tone="warn">{w.pending_approvals} waiting</Badge>}</Td>
                 <Td><Badge tone={w.state === "running" ? "ok" : w.state === "missing" ? "bad" : "neutral"}>{w.state}</Badge></Td>
-                <Td><div className="flex gap-1"><Link to={`/ai-workspaces/${w.id}`}><Button size="sm">Open</Button></Link>{admin && w.state === "running" && <Link to={`/ai-workspaces/${w.id}?tab=terminal`}><Button size="sm" variant="primary">Terminal</Button></Link>}</div></Td>
+                <Td><div className="flex gap-1"><Link to={`/ai-workspaces/${w.id}`}><Button size="sm">Open</Button></Link>{admin && w.state === "running" && <Button size="sm" variant="primary" onClick={() => openWorkspaceTerminal(w).then(() => setTermErr(null), (e) => setTermErr(e instanceof Error ? e.message : String(e)))}>Terminal</Button>}</div></Td>
               </tr>
             ))}
           </Table>

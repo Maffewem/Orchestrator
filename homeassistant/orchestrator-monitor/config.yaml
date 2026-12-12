@@ -1,12 +1,11 @@
 name: Orchestrator monitor
-version: "0.1.0"
+version: "0.1.1"
 slug: orchestrator_monitor
 description: Shows this Home Assistant OS device in the Orchestrator dashboard (health, metrics, LEDs) without deploying anything to it.
 url: https://github.com/Maffewem/Orchestrator
 arch:
   - aarch64
   - amd64
-  - armv7
 startup: services
 boot: auto
 host_network: true
@@ -16,8 +15,6 @@ full_access: true
 # Lets "Restart" and "Shut down" in the dashboard go through the Supervisor.
 hassio_api: true
 hassio_role: manager
-map:
-  - config:ro
 options:
   server: ""
   join_token: ""

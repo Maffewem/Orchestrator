@@ -17,6 +17,9 @@ func monitorCaps() []string {
 	if !InContainer() || supervisorToken() != "" {
 		caps = append(caps, api.CapPower)
 	}
+	if supervisorToken() != "" {
+		caps = append(caps, api.CapStream, api.CapHALogs)
+	}
 	return caps
 }
 

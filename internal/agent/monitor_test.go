@@ -34,3 +34,16 @@ func TestMonitorOnlyAgent(t *testing.T) {
 		t.Error("LED identify and power must work on a monitor-only device")
 	}
 }
+
+func TestHALogPath(t *testing.T) {
+	for src, want := range map[string]string{"supervisor": "/supervisor/logs", "core": "/core/logs", "host": "/host/logs", "addon:self": "/addons/self/logs", "addon:5c335cd0_orchestrator_monitor": "/addons/5c335cd0_orchestrator_monitor/logs"} {
+		if got, err := haLogPath(src); err != nil || got != want {
+			t.Errorf("%s: %q %v", src, got, err)
+		}
+	}
+	for _, bad := range []string{"", "addon:", "addon:../x", "network", "/core/logs", "addon:a/b"} {
+		if _, err := haLogPath(bad); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+}

@@ -19,6 +19,7 @@ import DevicePower from "../components/DevicePower";
 import ContainerIssues, { isContainerIssueText } from "../components/ContainerIssues";
 import HardwareMetrics, { CompareCard, PressureStats, availableGraphs, pressureSeries, type GraphKey } from "../components/HardwareMetrics";
 import { Pager, usePaged } from "../components/Pager";
+import { LiveLogs } from "../components/Streams";
 
 const ranges: { key: DeviceRange; long: string }[] = [
   { key: "1h", long: "the last hour" },
@@ -531,9 +532,12 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
           </dl>
         </FoldCard>
         {d.host.monitor_only ? (
-          <Card>
-            <CardHeader title="Monitor only" subtitle="This device is watched for health, temperature and LEDs. Nothing is deployed to it and no Docker is used." />
-          </Card>
+          <>
+            <Card>
+              <CardHeader title="Monitor only" subtitle="This device is watched for health, temperature and LEDs. Nothing is deployed to it and no Docker is used." />
+            </Card>
+            <HALogsCard d={d} />
+          </>
         ) : <FoldCard title="Docker">
           <dl className="divide-y divide-neutral-100 px-5 py-1">
             {d.host.docker?.error ? (
@@ -916,5 +920,44 @@ function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => vo
         </div>
       </div>
     </Modal>
+  );
+}
+
+
+/** Home Assistant logs (Supervisor, Core, host, apps), read through the add-on's Supervisor access. */
+function HALogsCard({ d }: { d: Device }) {
+  const canOperate = useCan("operator");
+  const isAdmin = useCan("admin");
+  const [source, setSource] = useState("supervisor");
+  const [app, setApp] = useState("");
+  const [open, setOpen] = useState<{ src: string; label: string } | null>(null);
+  if (!canOperate || !d.host.capabilities?.includes("ha-logs")) return null;
+  const choose = source === "addon:other" ? (app.trim() ? `addon:${app.trim()}` : "") : source;
+  const label = source === "addon:other" ? app.trim() : source.replace("addon:self", "this add-on");
+  return (
+    <Card>
+      <CardHeader title="Home Assistant logs" subtitle="Follow the logs Home Assistant shows under Settings, System, Logs, live." />
+      <div className="space-y-3 px-5 py-4 text-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <select className={inputClass} value={source} onChange={(e) => setSource(e.target.value)} aria-label="Log source">
+            <option value="supervisor">Supervisor</option>
+            <option value="core">Home Assistant Core</option>
+            <option value="addon:self">This add-on (Orchestrator monitor)</option>
+            <option value="dns">DNS</option>
+            <option value="audio">Audio</option>
+            <option value="multicast">Multicast</option>
+            {isAdmin && <option value="host">Host (OS journal, administrators)</option>}
+            {isAdmin && <option value="addon:other">Another app by slug (administrators)</option>}
+          </select>
+          {source === "addon:other" && <input className={inputClass} placeholder="App slug, e.g. a0d7b954_nodered" value={app} onChange={(e) => setApp(e.target.value)} aria-label="App slug" />}
+          <Button disabled={!choose} onClick={() => setOpen({ src: choose, label })}>Open logs</Button>
+        </div>
+        <p className="text-xs text-neutral-500">
+          Read through the add-on's Supervisor access (<code>hassio_api</code>, role <code>manager</code>), so it can read any Home Assistant log, not just its own. Logs can contain tokens, addresses and
+          personal data. Operators can open the Supervisor, Core and this add-on's logs; administrators can also open the host log and other apps. Each time one is opened it is recorded on the Activity page.
+        </p>
+      </div>
+      {open && <LiveLogs deviceId={d.id} container={open.src} name={`${d.name} · ${open.label}`} kind="halogs" onClose={() => setOpen(null)} />}
+    </Card>
   );
 }

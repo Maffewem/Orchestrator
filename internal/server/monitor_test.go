@@ -38,3 +38,36 @@ func TestMonitorOnlyDevice(t *testing.T) {
 		t.Fatalf("a project on a monitor-only device should be refused, got %d", code)
 	}
 }
+
+func TestHALogsAccess(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("haos-blade")
+	h.do("POST", "/api/agent/heartbeat", reg.AgentToken, api.HeartbeatRequest{Host: api.HostInfo{
+		Hostname: "haos-blade", MonitorOnly: true, Capabilities: []string{api.CapStream, api.CapHALogs},
+	}}, &api.HeartbeatResponse{})
+	op := h.makeUser("olly", "operator")
+	viewer := h.makeUser("vera", "viewer")
+	open := func(tok, src string) int {
+		return h.do("POST", "/api/devices/"+reg.DeviceID+"/streams", tok, map[string]any{"kind": "halogs", "container": src}, nil)
+	}
+	if c := open(op, "supervisor"); c != http.StatusCreated {
+		t.Fatalf("operator supervisor log: %d", c)
+	}
+	if c := open(op, "addon:self"); c != http.StatusCreated {
+		t.Fatalf("operator own add-on log: %d", c)
+	}
+	for _, src := range []string{"host", "addon:other_app"} {
+		if c := open(op, src); c != http.StatusForbidden {
+			t.Fatalf("operator %s: %d, want 403", src, c)
+		}
+		if c := open(adminToken, src); c != http.StatusCreated {
+			t.Fatalf("admin %s: %d", src, c)
+		}
+	}
+	if c := open(viewer, "supervisor"); c != http.StatusForbidden && c != http.StatusUnauthorized {
+		t.Fatalf("viewer: %d", c)
+	}
+	if c := open(adminToken, "../etc"); c != http.StatusBadRequest {
+		t.Fatalf("bad source: %d", c)
+	}
+}

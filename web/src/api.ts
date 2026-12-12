@@ -1702,7 +1702,7 @@ export const api = {
   setPreviewSettings: (id: string, s: { enabled: boolean; max: number }) =>
     request<PreviewsView>("PUT", `/api/projects/${id}/previews/settings`, s),
   deletePreview: (id: string, pid: string) => request<void>("DELETE", `/api/projects/${id}/previews/${pid}`),
-  openStream: (deviceId: string, s: { kind: "logs" | "shell" | "console"; container?: string; tail?: number; cols?: number; rows?: number }) =>
+  openStream: (deviceId: string, s: { kind: "logs" | "halogs" | "shell" | "console"; container?: string; tail?: number; cols?: number; rows?: number }) =>
     request<{ id: string }>("POST", `/api/devices/${deviceId}/streams`, s),
   leds: (id: string) => request<LEDStatus>("GET", `/api/devices/${id}/leds`),
   /** Flash the device's LEDs. 0 seconds means until switched off (the agent still stops it after half an hour). */

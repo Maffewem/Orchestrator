@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -291,17 +292,23 @@ func (s *Server) handleOpenStream(w http.ResponseWriter, r *http.Request) {
 	id := identityFrom(r)
 	switch req.Kind {
 	case api.StreamLogs:
+	case api.StreamHALogs:
+		// Handled below: operator for most sources, administrator for the host and other apps.
 	case api.StreamShell, api.StreamConsole:
 		if id == nil || store.RoleRank(id.Role) < store.RoleRank(store.RoleAdmin) {
 			writeError(w, http.StatusForbidden, "only administrators can open a shell or the device console")
 			return
 		}
 	default:
-		writeError(w, http.StatusBadRequest, "kind must be logs, shell or console")
+		writeError(w, http.StatusBadRequest, "kind must be logs, halogs, shell or console")
 		return
 	}
 	if !hasCap(d, api.CapStream) {
 		writeError(w, http.StatusConflict, errAgentTooOld(d, "live logs and shells").Error())
+		return
+	}
+	if req.Kind == api.StreamHALogs {
+		s.openHALogs(w, r, d, req.Container, req.Tail)
 		return
 	}
 	if req.Kind == api.StreamConsole {
@@ -577,4 +584,46 @@ func (s *Server) auditEnd(st *stream) {
 		name = "console.closed"
 	}
 	s.event(context.Background(), dev, "info", name, msg)
+}
+
+// haLogSources are the Home Assistant logs the dashboard may follow. The host journal and other
+// apps' logs can hold more sensitive detail than Home Assistant's own, so they need an administrator.
+var haLogSources = map[string]bool{"supervisor": false, "core": false, "dns": false, "audio": false, "multicast": false, "addon:self": false, "host": true}
+
+var haAppSlug = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+
+// openHALogs starts a live Home Assistant log on a monitor-only device running the add-on.
+func (s *Server) openHALogs(w http.ResponseWriter, r *http.Request, d *store.Device, source string, tail int) {
+	adminOnly, known := haLogSources[source]
+	if slug, ok := strings.CutPrefix(source, "addon:"); !known && ok && haAppSlug.MatchString(slug) {
+		adminOnly, known = true, true
+	}
+	if !known {
+		writeError(w, http.StatusBadRequest, "unknown Home Assistant log source")
+		return
+	}
+	id := identityFrom(r)
+	if adminOnly && (id == nil || store.RoleRank(id.Role) < store.RoleRank(store.RoleAdmin)) {
+		writeError(w, http.StatusForbidden, "only administrators can read the host log or another app's log")
+		return
+	}
+	if !hasCap(d, api.CapHALogs) {
+		writeError(w, http.StatusConflict, d.Name+" is not running the Home Assistant add-on, or it needs updating, so it cannot read Home Assistant logs")
+		return
+	}
+	if d.Offline || time.Since(d.LastSeen) > s.offlineAfter() {
+		writeError(w, http.StatusConflict, d.Name+" is offline")
+		return
+	}
+	if tail <= 0 || tail > 5000 {
+		tail = 200
+	}
+	who := actorName(r)
+	st, err := s.streams.open(api.StreamRequest{ID: newStreamID(), Kind: api.StreamHALogs, Container: source, Tail: tail}, d.ID, who)
+	if err != nil {
+		writeError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
+	s.event(r.Context(), d.ID, "info", "halogs.opened", fmt.Sprintf("%s followed the Home Assistant %s log on %s", who, source, d.Name))
+	writeJSON(w, http.StatusCreated, map[string]string{"id": st.ID})
 }

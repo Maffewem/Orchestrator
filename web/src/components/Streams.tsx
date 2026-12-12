@@ -30,7 +30,7 @@ async function follow(id: string, signal: AbortSignal, onData: (b: Uint8Array) =
 const MAX_LOG_CHARS = 1_000_000;
 
 /** Live, following logs of a container. */
-export function LiveLogs({ deviceId, container, name, onClose }: { deviceId: string; container: string; name: string; onClose: () => void }) {
+export function LiveLogs({ deviceId, container, name, onClose, kind = "logs" }: { deviceId: string; container: string; name: string; onClose: () => void; kind?: "logs" | "halogs" }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState<"connecting" | "live" | "ended">("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export function LiveLogs({ deviceId, container, name, onClose }: { deviceId: str
     };
     (async () => {
       try {
-        id = (await api.openStream(deviceId, { kind: "logs", container, tail: 200 })).id;
+        id = (await api.openStream(deviceId, { kind, container, tail: 200 })).id;
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
         setStatus("ended");
@@ -70,7 +70,7 @@ export function LiveLogs({ deviceId, container, name, onClose }: { deviceId: str
       ac.abort();
       if (id) api.closeStream(id).catch(() => {});
     };
-  }, [deviceId, container]);
+  }, [deviceId, container, kind]);
 
   useEffect(() => {
     if (!paused && held.current) {

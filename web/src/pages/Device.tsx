@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import { api, type Device, type DeviceRange, type Migration, type Project, type TunnelRoute, type TunnelView } from "../api";
 import { useCrumbs } from "../components/Layout";
 import ContainerTable from "../components/ContainerTable";
+import TunnelLogs from "../components/TunnelLogs";
 import { ImportContainers } from "../components/Adopt";
 import { useCan } from "../components/auth";
 import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, ChartTimes, LineChart, Loading, Meter, Modal, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
@@ -47,6 +48,8 @@ export default function DevicePage() {
 function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: string; isAdmin: boolean; rows: any; dev: { reload: () => void }; fleet: { reload: () => void } }) {
   const flashing = useIdentifying(d);
   const monitor = !!d.host.monitor_only;
+  const canOperate = useCan("operator");
+  const hasTunnelLogs = canOperate && !monitor && d.containers.some((c) => c.name === "orchestrator-tunnel");
   return (
     <>
       <div className={`mb-6 flex flex-wrap items-start justify-between gap-4 rounded-xl ${flashing ? "animate-pulse bg-amber-50 p-3 ring-2 ring-amber-400" : ""}`}>
@@ -79,6 +82,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
             ...(isAdmin && !monitor ? [{ to: `${base}/disks`, label: "Disks" }] : []),
             ...(monitor ? [] : [{ to: `${base}/deployments`, label: "Deployments" }]),
             { to: `${base}/activity`, label: "Activity" },
+            ...(hasTunnelLogs ? [{ to: `${base}/tunnel-logs`, label: "Tunnel logs" }] : []),
             ...(isAdmin ? [{ to: `${base}/thermal`, label: "Thermal" }] : []),
             ...(isAdmin ? [{ to: `${base}/hardware`, label: "Hardware" }] : []),
             ...(isAdmin ? [{ to: `${base}/settings`, label: "Settings" }] : []),
@@ -105,6 +109,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
         {isAdmin && !monitor && <Route path="disks" element={<Disks d={d} />} />}
         {!monitor && <Route path="deployments" element={<DeviceDeployments d={d} />} />}
         <Route path="activity" element={<DeviceActivity d={d} />} />
+        {hasTunnelLogs && <Route path="tunnel-logs" element={<TunnelLogs d={d} />} />}
         {isAdmin && <Route path="thermal" element={<Thermal d={d} />} />}
         {isAdmin && <Route path="hardware" element={<HardwareTab d={d} />} />}
         {isAdmin && <Route path="settings" element={<DeviceSettings d={d} onSaved={dev.reload} />} />}

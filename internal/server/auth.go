@@ -172,6 +172,7 @@ func routeRole(pattern string) string {
 		"POST /api/projects/{id}/cloudflare/refresh":         true,
 		"POST /api/cloudflare/import":                        true,
 		"POST /api/devices/{id}/streams":                     true,
+		"GET /api/devices/{id}/tunnel/logs":                  true,
 		"GET /api/streams/{id}/output":                       true,
 		"POST /api/streams/{id}/input":                       true,
 		"DELETE /api/streams/{id}":                           true,

@@ -90,6 +90,8 @@ type Server struct {
 	trusted          []*net.IPNet
 	sums             sync.Map // agent binary name -> [stamp, sha256]
 	cfdMu            sync.Mutex
+	cfMgmtURL        string // Cloudflare tunnel log stream endpoint; empty means the default (tests override it)
+	tunnelLogs       tunnelLogHub
 	cfdLatest        string    // newest cloudflared release, see tunnel_update.go
 	cfdTried         time.Time // last lookup, successful or not
 	cfdURL           string    // release lookup URL; tests point it elsewhere
@@ -384,6 +386,7 @@ func (s *Server) Handler() http.Handler {
 	admin("DELETE /api/projects/{id}", s.handleDeleteProject)
 	admin("POST /api/projects/{id}/stack", s.handleStackAction)
 	admin("GET /api/devices/{id}/tunnel", s.handleGetTunnel)
+	admin("GET /api/devices/{id}/tunnel/logs", s.handleTunnelLogs)
 	admin("PUT /api/devices/{id}/tunnel", s.handleSetTunnel)
 	admin("PUT /api/devices/{id}/tunnel/routes", s.handleSetTunnelRoutes)
 	admin("GET /api/projects/{id}/tunnel", s.handleGetProjectTunnel)

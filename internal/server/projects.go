@@ -417,7 +417,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, errHostAccessAdmin)
 		return
 	}
-	if d, _ := s.store.GetDevice(r.Context(), in.DeviceID); d != nil && d.Maintenance {
+	if d, _ := s.store.GetDevice(r.Context(), in.DeviceID); d != nil && d.Host.MonitorOnly {
+		writeError(w, http.StatusConflict, errMonitorOnly(d).Error())
+		return
+	} else if d != nil && d.Maintenance {
 		writeError(w, http.StatusConflict, errMaintenance(d).Error())
 		return
 	}
@@ -510,7 +513,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.DeviceID != p.DeviceID {
-		if d, _ := s.store.GetDevice(r.Context(), in.DeviceID); d != nil && d.Maintenance {
+		if d, _ := s.store.GetDevice(r.Context(), in.DeviceID); d != nil && d.Host.MonitorOnly {
+			writeError(w, http.StatusConflict, errMonitorOnly(d).Error())
+			return
+		} else if d != nil && d.Maintenance {
 			writeError(w, http.StatusConflict, errMaintenance(d).Error())
 			return
 		}
@@ -601,6 +607,9 @@ func (s *Server) deployWith(ctx context.Context, p *store.Project, commit *store
 	dev, err := s.store.GetDevice(ctx, p.DeviceID)
 	if err != nil {
 		return nil, errors.New("the project's device no longer exists")
+	}
+	if dev.Host.MonitorOnly {
+		return nil, errMonitorOnly(dev)
 	}
 	if p.Source.Type == store.SourceCompose && !hasCap(dev, api.CapCompose) {
 		return nil, errors.New("this device's agent is too old for stacks; update it from the Updates page first")

@@ -206,6 +206,8 @@ func (s *Server) candidate(d *store.Device) moveCandidate {
 		c.Reason = "Offline"
 	case !hasCap(d, api.CapServerInstall):
 		c.Reason = "Its agent is too old. Re-run the install command on that device to update it"
+	case d.Host.MonitorOnly:
+		c.Reason = "It is a monitor-only device"
 	case d.Host.Docker == nil || d.Host.Docker.Error != "":
 		c.Reason = "Docker is not available on it"
 	case len(c.Addresses) == 0:

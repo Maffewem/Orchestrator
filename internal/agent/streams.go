@@ -170,7 +170,12 @@ func (a *Agent) serveStream(ctx context.Context, req api.StreamRequest) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var err error
+	if a.cfg.MonitorOnly && req.Kind != api.StreamConsole {
+		err = errors.New("this device is monitor-only, so there are no containers to follow")
+		req.Kind = ""
+	}
 	switch req.Kind {
+	case "":
 	case api.StreamLogs:
 		err = a.serveLogs(ctx, req)
 	case api.StreamShell:

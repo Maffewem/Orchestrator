@@ -17,13 +17,14 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [labels, setLabels] = useState("");
   const [installDocker, setInstallDocker] = useState(true);
+  const [monitor, setMonitor] = useState(false);
   const [proxy, setProxy] = useState(false);
   const [tunnel, setTunnel] = useState(false);
   const [tunnelToken, setTunnelToken] = useState("");
   const [tunnelVia, setTunnelVia] = useState<"" | "proxy">("");
   const [maintenance, setMaintenance] = useState(false);
   const [note, setNote] = useState("");
-  const [tab, setTab] = useState<"script" | "docker">("script");
+  const [tab, setTab] = useState<"script" | "docker" | "ha">("script");
   const [planId, setPlanId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,6 +34,11 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
 
   const next = async () => {
     setError("");
+    if (monitor && step === 0) {
+      setPlanId(null); // a monitor-only device has no proxy, tunnel or maintenance to set up
+      setStep(3);
+      return;
+    }
     if (step === 2) {
       // Secrets stay on the server: the command only carries the plan's ID.
       setBusy(true);
@@ -63,7 +69,8 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
     `--token ${token}`,
     name.trim() && `--name ${q(name.trim())}`,
     labels.trim() && `--labels ${q(labels.trim().replace(/\s+/g, ""))}`,
-    !installDocker && "--no-docker-install",
+    monitor && "--monitor-only",
+    !monitor && !installDocker && "--no-docker-install",
     planId && `--setup ${planId}`,
   ].filter(Boolean);
   const script = `curl -fsSL ${origin}/install.sh | sudo sh -s -- ${flags.join(" ")}`;
@@ -110,9 +117,14 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
           <Field label="Labels" hint="Comma-separated roles, for example pi, edge.">
             <input className={inputClass} value={labels} onChange={(e) => setLabels(e.target.value)} placeholder="pi, edge" />
           </Field>
-          <Choice on={installDocker} set={setInstallDocker} title="Install Docker if it is missing">
-            Turn off if Docker must already be installed; the script then stops instead of installing it.
+          <Choice on={monitor} set={setMonitor} title="Monitor only">
+            Watch the device's health, temperature and LEDs without deploying anything to it. No Docker is installed or used. Use this for Home Assistant OS or any machine you do not want workers on.
           </Choice>
+          {!monitor && (
+            <Choice on={installDocker} set={setInstallDocker} title="Install Docker if it is missing">
+              Turn off if Docker must already be installed; the script then stops instead of installing it.
+            </Choice>
+          )}
         </div>
       )}
       {step === 1 && (
@@ -160,13 +172,28 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
             Run this on the Raspberry Pi, VM or server. Builds exist for amd64, arm64 and 32-bit Raspberry Pi OS.
           </p>
           <div className="mb-3 inline-flex rounded-lg border border-neutral-200 bg-neutral-100 p-0.5 text-sm">
-            {(["script", "docker"] as const).map((t) => (
+            {(monitor ? (["script", "ha"] as const) : (["script", "docker"] as const)).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={cx("rounded-md px-3 py-2.5 sm:py-1", tab === t ? "bg-white font-medium shadow-sm" : "text-neutral-600")}>
-                {t === "script" ? "Install script (systemd)" : "Docker container"}
+                {t === "script" ? "Install script (systemd)" : t === "ha" ? "Home Assistant add-on" : "Docker container"}
               </button>
             ))}
           </div>
-          <CodeBlock code={tab === "script" ? script : docker} />
+          {tab === "ha" && monitor ? (
+            <div className="space-y-2 text-sm text-neutral-700">
+              <p>Home Assistant OS has no installable services, so the agent runs as an add-on.</p>
+              <ol className="list-decimal space-y-1 pl-5">
+                <li>In Home Assistant: Settings, Add-ons, Add-on store, the menu at the top right, Repositories. Add this address:</li>
+              </ol>
+              <CodeBlock code="https://github.com/Maffewem/Orchestrator" />
+              <ol start={2} className="list-decimal space-y-1 pl-5">
+                <li>Install <b>Orchestrator monitor</b>. In its Configuration tab enter these two values, then Start (and turn on Start on boot):</li>
+              </ol>
+              <CodeBlock code={`server: ${origin}\njoin_token: ${token}`} />
+              <p className="text-xs text-neutral-500">Turn Protection mode off for the add-on if the LEDs do not respond. If you can reach the device over SSH as root (the Advanced SSH add-on works), the install script tab also works.</p>
+            </div>
+          ) : (
+            <CodeBlock code={tab === "script" ? script : docker} />
+          )}
           <p className="mt-4 text-xs text-neutral-500">
             {planId
               ? "The chosen setup is applied once, when the device first joins. "
@@ -176,7 +203,7 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <div className="mt-6 flex justify-between">
-        <Button onClick={() => (step === 0 ? onClose() : setStep(step - 1))}>{step === 0 ? "Cancel" : "Back"}</Button>
+        <Button onClick={() => (step === 0 ? onClose() : setStep(monitor && step === 3 ? 0 : step - 1))}>{step === 0 ? "Cancel" : "Back"}</Button>
         {step < 3 ? (
           <Button variant="primary" loading={busy} onClick={next}>
             {step === 2 ? "Generate command" : "Next"}
@@ -225,7 +252,7 @@ function DeviceStats({ d }: { d: Device }) {
   const running = d.containers.filter((c) => c.state === "running").length;
   return (
     <div className="space-y-0.5 text-xs tabular-nums text-neutral-500 md:text-right">
-      <p>{running}/{d.containers.length} containers</p>
+      <p>{d.host.monitor_only ? "Monitor only" : `${running}/${d.containers.length} containers`}</p>
       <p>{d.metrics.temp_c ? `${d.metrics.temp_c.toFixed(0)}°C · ` : ""}Load {d.metrics.load5.toFixed(2)}</p>
       <p>Seen {ago(d.last_seen)}</p>
     </div>

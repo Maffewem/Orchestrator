@@ -1,6 +1,6 @@
 #!/bin/sh
 # Orchestrator agent installer. Served by the control plane at /install.sh.
-#   curl -fsSL {{SERVER}}/install.sh | sudo sh -s -- --token <join-token> [--name pi-1] [--labels pi,edge] [--setup <plan-id>] [--no-docker-install]
+#   curl -fsSL {{SERVER}}/install.sh | sudo sh -s -- --token <join-token> [--name pi-1] [--labels pi,edge] [--setup <plan-id>] [--no-docker-install] [--monitor-only]
 set -eu
 
 SERVER="{{SERVER}}"
@@ -12,6 +12,7 @@ NAME=""
 LABELS=""
 SETUP=""
 INSTALL_DOCKER=1
+MONITOR=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
     --labels) LABELS="$2"; shift 2 ;;
     --setup) SETUP="$2"; shift 2 ;;
     --no-docker-install) INSTALL_DOCKER=0; shift ;;
+    --monitor-only) MONITOR=1; INSTALL_DOCKER=0; shift ;; # health and hardware only: no Docker, no deploys
     --server) SERVER="$2"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
@@ -31,7 +33,7 @@ done
 # Raspberry Pi OS / Debian / Ubuntu install works from scratch.
 need_pkgs=""
 command -v curl >/dev/null 2>&1 || need_pkgs="$need_pkgs curl"
-command -v git >/dev/null 2>&1 || need_pkgs="$need_pkgs git"
+[ "$MONITOR" -eq 1 ] || command -v git >/dev/null 2>&1 || need_pkgs="$need_pkgs git"
 if [ -n "$need_pkgs" ]; then
   if command -v apt-get >/dev/null 2>&1; then
     echo "Installing:$need_pkgs"
@@ -40,16 +42,16 @@ if [ -n "$need_pkgs" ]; then
     echo "warning: please install:$need_pkgs" >&2
   fi
 fi
-if ! command -v docker >/dev/null 2>&1 && [ "$INSTALL_DOCKER" -eq 0 ]; then
+if [ "$MONITOR" -eq 0 ] && ! command -v docker >/dev/null 2>&1 && [ "$INSTALL_DOCKER" -eq 0 ]; then
   echo "Docker is not installed and --no-docker-install was given; install Docker first" >&2; exit 1
 fi
-if ! command -v docker >/dev/null 2>&1; then
+if [ "$MONITOR" -eq 0 ] && ! command -v docker >/dev/null 2>&1; then
   echo "Docker not found; installing it with get.docker.com"
   curl -fsSL https://get.docker.com -o /tmp/get-docker.sh || { echo "could not download the Docker installer" >&2; exit 1; }
   sh /tmp/get-docker.sh || { echo "Docker installation failed; see https://docs.docker.com/engine/install/" >&2; exit 1; }
   rm -f /tmp/get-docker.sh
 fi
-if command -v systemctl >/dev/null 2>&1; then
+if [ "$MONITOR" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
   systemctl enable --now docker >/dev/null 2>&1 || true
 fi
 
@@ -86,6 +88,7 @@ ORCH_JOIN_TOKEN=$TOKEN
 ORCH_NAME=$NAME
 ORCH_LABELS=$LABELS
 ORCH_SETUP=$SETUP
+ORCH_MONITOR_ONLY=$MONITOR
 ORCH_STATE=/var/lib/orchestrator-agent/state.json
 CONF
 
@@ -110,7 +113,7 @@ systemctl enable --now orchestrator-agent
 systemctl restart orchestrator-agent
 
 # Repair: workers deployed without a restart policy would not come back after a reboot.
-for id in $(docker ps -aq --filter label=orchestrator.project 2>/dev/null); do
+[ "$MONITOR" -eq 1 ] || for id in $(docker ps -aq --filter label=orchestrator.project 2>/dev/null); do
   docker update --restart unless-stopped "$id" >/dev/null 2>&1 || true
 done
 
@@ -121,8 +124,10 @@ check() { # description, command...
   if "$@" >/dev/null 2>&1; then echo "  ok   $desc"; else echo "  FAIL $desc"; fail=1; fi
 }
 echo "Checking the install:"
-check "Docker starts at boot" systemctl is-enabled docker
-check "Docker is running" docker info
+if [ "$MONITOR" -eq 0 ]; then
+  check "Docker starts at boot" systemctl is-enabled docker
+  check "Docker is running" docker info
+fi
 check "agent starts at boot" systemctl is-enabled orchestrator-agent
 check "agent is running" systemctl is-active orchestrator-agent
 [ "$fail" -eq 0 ] || { echo "Some checks failed; see 'journalctl -u orchestrator-agent -n 50'." >&2; exit 1; }

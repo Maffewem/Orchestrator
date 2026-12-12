@@ -535,10 +535,11 @@ export default function ProjectForm({
             <select className={inputClass} value={device} onChange={(e) => setDeviceId(e.target.value)}>
               {devices.data?.length === 0 && <option value="">No devices registered yet</option>}
               {devices.data?.map((d) => (
-                <option key={d.id} value={d.id} disabled={d.maintenance && d.id !== initial?.device_id}>
+                <option key={d.id} value={d.id} disabled={(d.maintenance && d.id !== initial?.device_id) || !!d.host.monitor_only}>
                   {d.name} ({d.host.arch}
                   {d.status === "offline" ? ", offline" : ""}
-                  {d.maintenance ? ", maintenance" : ""})
+                  {d.maintenance ? ", maintenance" : ""}
+                  {d.host.monitor_only ? ", monitor only" : ""})
                 </option>
               ))}
             </select>

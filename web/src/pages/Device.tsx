@@ -46,6 +46,7 @@ export default function DevicePage() {
 
 function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: string; isAdmin: boolean; rows: any; dev: { reload: () => void }; fleet: { reload: () => void } }) {
   const flashing = useIdentifying(d);
+  const monitor = !!d.host.monitor_only;
   return (
     <>
       <div className={`mb-6 flex flex-wrap items-start justify-between gap-4 rounded-xl ${flashing ? "animate-pulse bg-amber-50 p-3 ring-2 ring-amber-400" : ""}`}>
@@ -54,6 +55,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
             <StatusDot status={d.status} />
             {d.name}
             <HealthBadge health={d.health} status={d.status} />
+            {monitor && <Badge>Monitor only</Badge>}
             {d.maintenance && <Badge tone="warn">Maintenance</Badge>}
             {d.power && <Badge tone="warn">{d.power.mode === "restart" ? (d.status === "offline" ? "Restarting" : "Restart pending") : "Shutting down"}</Badge>}
           </h1>
@@ -73,9 +75,9 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
         <Tabs
           items={[
             { to: base, label: "Overview", end: true },
-            { to: `${base}/containers`, label: `Containers (${d.containers.length})` },
-            ...(isAdmin ? [{ to: `${base}/disks`, label: "Disks" }] : []),
-            { to: `${base}/deployments`, label: "Deployments" },
+            ...(monitor ? [] : [{ to: `${base}/containers`, label: `Containers (${d.containers.length})` }]),
+            ...(isAdmin && !monitor ? [{ to: `${base}/disks`, label: "Disks" }] : []),
+            ...(monitor ? [] : [{ to: `${base}/deployments`, label: "Deployments" }]),
             { to: `${base}/activity`, label: "Activity" },
             ...(isAdmin ? [{ to: `${base}/thermal`, label: "Thermal" }] : []),
             ...(isAdmin ? [{ to: `${base}/hardware`, label: "Hardware" }] : []),
@@ -85,7 +87,7 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
       </div>
       <Routes>
         <Route index element={<DeviceOverview d={d} onChanged={dev.reload} />} />
-        <Route
+        {!monitor && <Route
           path="containers"
           element={
             <>
@@ -99,9 +101,9 @@ function DeviceBody({ d, base, isAdmin, rows, dev, fleet }: { d: Device; base: s
               </Card>
             </>
           }
-        />
-        {isAdmin && <Route path="disks" element={<Disks d={d} />} />}
-        <Route path="deployments" element={<DeviceDeployments d={d} />} />
+        />}
+        {isAdmin && !monitor && <Route path="disks" element={<Disks d={d} />} />}
+        {!monitor && <Route path="deployments" element={<DeviceDeployments d={d} />} />}
         <Route path="activity" element={<DeviceActivity d={d} />} />
         {isAdmin && <Route path="thermal" element={<Thermal d={d} />} />}
         {isAdmin && <Route path="hardware" element={<HardwareTab d={d} />} />}
@@ -528,7 +530,11 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
             <Prop k="Agent" v={d.host.agent_version} />
           </dl>
         </FoldCard>
-        <FoldCard title="Docker">
+        {d.host.monitor_only ? (
+          <Card>
+            <CardHeader title="Monitor only" subtitle="This device is watched for health, temperature and LEDs. Nothing is deployed to it and no Docker is used." />
+          </Card>
+        ) : <FoldCard title="Docker">
           <dl className="divide-y divide-neutral-100 px-5 py-1">
             {d.host.docker?.error ? (
               <p className="py-3 text-sm text-bad">{d.host.docker.error}</p>
@@ -540,9 +546,9 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
               </>
             )}
           </dl>
-        </FoldCard>
-        <ProxyCard d={d} />
-        <TunnelCard d={d} />
+        </FoldCard>}
+        {!d.host.monitor_only && <ProxyCard d={d} />}
+        {!d.host.monitor_only && <TunnelCard d={d} />}
         {d.labels.length > 0 && (
           <Card>
             <CardHeader title="Roles" />
@@ -624,7 +630,7 @@ function DeviceSettings({ d, onSaved }: { d: Device; onSaved: () => void }) {
           <Button variant="primary">{saved ? "Saved" : "Save"}</Button>
         </form>
       </Card>
-      <MaintenanceCard d={d} onSaved={onSaved} />
+      {!d.host.monitor_only && <MaintenanceCard d={d} onSaved={onSaved} />}
       <DevicePower d={d} onChanged={onSaved} />
       <Card className="border-red-200">
         <CardHeader title="Remove device" subtitle="The agent will be disconnected. Its containers keep running. It can rejoin with the join token." />

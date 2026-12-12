@@ -15,10 +15,22 @@ import (
 // hardwareCaps are the capabilities this platform adds. Containers have no host to control.
 func hardwareCaps() []string {
 	if InContainer() {
+		if hostHardware() {
+			// A privileged Home Assistant add-on: the LEDs are the device's, but a shell or sshd
+			// here would be the add-on's own, not the host's, so those are not offered.
+			return []string{api.CapLED}
+		}
 		return nil
 	}
 	return []string{api.CapLED, api.CapConsole, api.CapSSH}
 }
+
+// hostHardware is set (ORCH_HOST_HARDWARE=1) by an add-on that runs privileged and can see the
+// device's own /sys and /dev, so LEDs and fans can be driven although the agent is in a container.
+func hostHardware() bool { return os.Getenv("ORCH_HOST_HARDWARE") == "1" }
+
+// hwContainer is true when hardware control is out of reach because the agent is in a container.
+func hwContainer() bool { return InContainer() && !hostHardware() }
 
 // hw holds the hardware controllers, created on first use.
 type hardware struct {
@@ -40,7 +52,7 @@ func (a *Agent) hardware() *hardware {
 
 // powerSource is the blade's supply, read only while the LED profile says this device is a blade.
 func (a *Agent) powerSource() *api.PowerSource {
-	if InContainer() {
+	if hwContainer() {
 		return nil
 	}
 	hw := a.hardware()
@@ -55,7 +67,7 @@ func (a *Agent) powerSource() *api.PowerSource {
 
 // identifyInfo reports whether Identify has an LED it can really flash here, and what it would flash.
 func (a *Agent) identifyInfo() *api.IdentifyInfo {
-	if InContainer() {
+	if hwContainer() {
 		return &api.IdentifyInfo{Reason: "The agent runs in a container, so it cannot reach the device's LEDs. Install it as a service on the device."}
 	}
 	st := a.hardware().leds.list()
@@ -78,7 +90,7 @@ func (a *Agent) identifyInfo() *api.IdentifyInfo {
 
 // startHardware runs the LED rules and the SSH trial watcher.
 func (a *Agent) startHardware(ctx context.Context) {
-	if InContainer() {
+	if hwContainer() {
 		return
 	}
 	hw := a.hardware()
@@ -98,7 +110,7 @@ func (a *Agent) hardwareCommand(ctx context.Context, c api.Command) (handled boo
 	default:
 		return false, "", nil
 	}
-	if InContainer() {
+	if hwContainer() {
 		return true, "", errors.New("this agent runs in a container, so it cannot control the device's LEDs or SSH; install it as a service on the device")
 	}
 	hw := a.hardware()

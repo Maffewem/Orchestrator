@@ -60,7 +60,7 @@ func (s *Server) view(d *store.Device) DeviceView {
 	if st := s.staleFor(d.ID); len(st) > 0 {
 		raise("warning", staleIssue(st))
 	}
-	if d.Host.Docker == nil || d.Host.Docker.Error != "" {
+	if !d.Host.MonitorOnly && (d.Host.Docker == nil || d.Host.Docker.Error != "") {
 		raise("warning", "Docker engine is unreachable")
 	}
 	check := func(name string, used, total uint64) {
@@ -625,6 +625,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 // errMaintenance is why a device refuses new work.
+// errMonitorOnly is why nothing can be placed on a monitor-only device.
+func errMonitorOnly(d *store.Device) error {
+	return errors.New(d.Name + " is a monitor-only device: it is watched for health but never deployed to, so choose another device")
+}
+
 func errMaintenance(d *store.Device) error {
 	return errors.New(d.Name + " is in maintenance mode: choose another device, or take it out of maintenance mode first")
 }

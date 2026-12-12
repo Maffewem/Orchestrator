@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Maffewem/Orchestrator/internal/api"
@@ -35,6 +37,9 @@ func (a *Agent) powerAction(c api.Command) (string, error) {
 
 // powerSupported says why this agent can't control the machine it runs on.
 func powerSupported() error {
+	if supervisorToken() != "" {
+		return nil // a Home Assistant add-on asks the Supervisor to restart or shut down the host
+	}
 	if runtime.GOOS != "linux" {
 		return errors.New("shutdown and restart are only supported on Linux devices")
 	}
@@ -52,6 +57,12 @@ func powerSupported() error {
 // If systemd refuses, Docker is started again so the device is not left half stopped.
 func (a *Agent) runPower(mode string) {
 	log := a.log.With("power", mode)
+	if supervisorToken() != "" {
+		if err := supervisorPower(mode); err != nil {
+			log.Error("the Home Assistant Supervisor refused", "err", err)
+		}
+		return
+	}
 	log.Warn("stopping Docker before the machine goes down")
 	sctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	if out, err := exec.CommandContext(sctx, "systemctl", "stop", "docker.service", "docker.socket").CombinedOutput(); err != nil {
@@ -65,4 +76,31 @@ func (a *Agent) runPower(mode string) {
 		log.Error("systemctl refused; starting Docker again", "err", err, "out", string(out))
 		exec.Command("systemctl", "start", "docker.socket", "docker.service").Run()
 	}
+}
+
+// supervisorToken is set inside a Home Assistant add-on that was given the Supervisor API.
+func supervisorToken() string { return os.Getenv("SUPERVISOR_TOKEN") }
+
+// supervisorPower restarts or shuts down the whole Home Assistant OS host through the Supervisor.
+// The add-on needs hassio_api and hassio_role: manager for the host endpoints.
+func supervisorPower(mode string) error {
+	path := "/host/reboot"
+	if mode == "poweroff" {
+		path = "/host/shutdown"
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://supervisor"+path, strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+supervisorToken())
+	req.Header.Set("Content-Type", "application/json")
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return fmt.Errorf("the Supervisor answered %s", res.Status)
+	}
+	return nil
 }

@@ -33,6 +33,8 @@ type Config struct {
 	Setup      string
 	StatePath  string
 	DockerHost string
+	// MonitorOnly runs the agent as a health monitor only: no Docker, no deploys, no proxy.
+	MonitorOnly bool
 	// HostRoot is where the host filesystem is mounted when the agent runs in a container.
 	HostRoot string
 	Logger   *slog.Logger
@@ -122,6 +124,9 @@ func New(cfg Config) (*Agent, error) {
 		return nil, errors.New("server URL is required")
 	}
 	cfg.Server = urls[0]
+	if cfg.DockerHost == "" && cfg.MonitorOnly {
+		cfg.DockerHost = "unix:///var/run/docker.sock" // never used in this mode
+	}
 	d, err := NewDocker(cfg.DockerHost)
 	if err != nil {
 		return nil, err
@@ -147,8 +152,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.log.Info("agent running", "device", a.state.DeviceID, "server", a.server())
 	go a.worker(ctx)
 	go a.streamLoop(ctx)
-	go a.statsLoop(ctx)
-	go a.dedicatedLoop(ctx)
+	if !a.cfg.MonitorOnly {
+		go a.statsLoop(ctx)
+		go a.dedicatedLoop(ctx)
+	}
 	a.initThermal()
 	go a.thermalLoop(ctx)
 	a.startHardware(ctx)
@@ -272,10 +279,13 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 	hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	host := a.hostInfo()
-	host.Docker = a.docker.Info(hctx)
-	containers, err := a.docker.Containers(hctx)
-	if err != nil {
-		containers = nil
+	var containers []api.Container
+	if !a.cfg.MonitorOnly {
+		host.Docker = a.docker.Info(hctx)
+		var err error
+		if containers, err = a.docker.Containers(hctx); err != nil {
+			containers = nil
+		}
 	}
 	req := api.HeartbeatRequest{Host: host, Metrics: a.metrics(), Containers: containers, Stats: a.takeStats(), Epoch: a.epoch(), StaleServers: a.staleServers()}
 	var thermalSent int
@@ -344,6 +354,9 @@ func (a *Agent) worker(ctx context.Context) {
 }
 
 func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
+	if a.cfg.MonitorOnly && !monitorAllowed(c.Action) {
+		return api.CommandResult{Error: "this device is monitor-only: it is watched but never deployed to, so " + c.Action + " is not available on it"}
+	}
 	var err error
 	var output string
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

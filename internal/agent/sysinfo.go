@@ -47,8 +47,13 @@ func (a *Agent) hostInfo() api.HostInfo {
 		Capabilities: []string{api.CapBackup, api.CapUpdate, api.CapProxy, api.CapProxyDNS, api.CapPreview, api.CapStream, api.CapInspect, api.CapFileStore, api.CapFileFetch, api.CapCompose, api.CapTunnel, api.CapTunnelUpdate, api.CapDiscover, api.CapServerInstall, api.CapStats, api.CapFence, api.CapDisks, api.CapImages, api.CapLimits, api.CapDockerGC, api.CapHWMetrics, api.CapPower, api.CapThermal, api.CapBladeInstall, api.CapWorkspace},
 		Server:       strings.TrimRight(a.server(), "/"),
 	}
+	if a.cfg.MonitorOnly {
+		// Nothing that needs Docker, a proxy, backups or disks is offered, so the server never asks for it.
+		h.MonitorOnly = true
+		h.Capabilities = monitorCaps()
+	}
 	h.Capabilities = append(h.Capabilities, hardwareCaps()...)
-	if runtime.GOOS == "linux" && !h.InContainer {
+	if runtime.GOOS == "linux" && !h.InContainer && !a.cfg.MonitorOnly {
 		// A dedicated address needs the agent to speak on the device's own LAN.
 		h.Capabilities = append(h.Capabilities, api.CapDedicatedIP, api.CapDedicatedVLAN, api.CapDedicatedDHCPRaw, api.CapDedicatedRelease)
 	}

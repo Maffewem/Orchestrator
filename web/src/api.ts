@@ -22,6 +22,8 @@ export interface HostInfo {
   agent_version: string;
   docker?: DockerInfo;
   in_container?: boolean;
+  /** Watched for health only: nothing is deployed to it and there is no Docker. */
+  monitor_only?: boolean;
   capabilities?: string[];
   /** A Compute Blade's supply, from GPIO23 (only while its LED profile is "blade"). */
   power?: { source: "poe-plus" | "5v"; max_watts: number };

@@ -32,6 +32,7 @@ func main() {
 	flag.StringVar(&cfg.StatePath, "state", env("ORCH_STATE", "/var/lib/orchestrator-agent/state.json"), "where the agent keeps its identity")
 	flag.StringVar(&cfg.DockerHost, "docker-host", env("DOCKER_HOST", "unix:///var/run/docker.sock"), "Docker engine address")
 	flag.StringVar(&cfg.HostRoot, "host-root", env("ORCH_HOST_ROOT", ""), "host filesystem mount when running in a container, e.g. /host")
+	flag.BoolVar(&cfg.MonitorOnly, "monitor-only", env("ORCH_MONITOR_ONLY", "") == "1", "report health and hardware only: no Docker, deploys or proxy (for Home Assistant OS and similar)")
 	bladeTest := flag.Bool("blade-led-test", false, "light a Compute Blade's two LEDs for a few seconds (top red, edge blue), then switch them off, and exit")
 	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()

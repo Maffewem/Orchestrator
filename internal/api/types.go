@@ -21,6 +21,9 @@ type HostInfo struct {
 	MemoryTotal  uint64      `json:"memory_total"`
 	AgentVersion string      `json:"agent_version"`
 	Docker       *DockerInfo `json:"docker,omitempty"`
+	// MonitorOnly marks a device that is watched but never deployed to (Home Assistant OS, for
+	// example): the agent runs no Docker work, and the server places nothing on it.
+	MonitorOnly bool `json:"monitor_only,omitempty"`
 	// InContainer is set when the agent runs as a container, which can't replace its own binary.
 	InContainer bool `json:"in_container,omitempty"`
 	// Capabilities lists the commands this agent understands. Agents from before a feature

@@ -170,7 +170,7 @@ func (a *Agent) serveStream(ctx context.Context, req api.StreamRequest) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var err error
-	if a.cfg.MonitorOnly && req.Kind != api.StreamConsole {
+	if a.cfg.MonitorOnly && req.Kind != api.StreamConsole && req.Kind != api.StreamHALogs {
 		err = errors.New("this device is monitor-only, so there are no containers to follow")
 		req.Kind = ""
 	}
@@ -182,6 +182,8 @@ func (a *Agent) serveStream(ctx context.Context, req api.StreamRequest) {
 		err = a.serveShell(ctx, req)
 	case api.StreamConsole:
 		err = a.serveConsole(ctx, req)
+	case api.StreamHALogs:
+		err = a.serveHALogs(ctx, req)
 	default:
 		err = fmt.Errorf("unknown stream kind %q", req.Kind)
 	}

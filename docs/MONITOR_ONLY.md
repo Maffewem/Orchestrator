@@ -38,8 +38,29 @@ The server refuses to create or move a project onto the device and does not rais
   `manager` role). The fan on a blade is controlled by Uptime Lab's blade agent, which HAOS cannot run,
   so fan control is read-only unless the blade's fan is exposed as a standard hwmon/PWM device.
 
+## Home Assistant logs
+
+On the device page, a monitor-only device running the add-on has a **Home Assistant logs** card: pick
+Supervisor, Home Assistant Core, this add-on, DNS, Audio or Multicast and follow it live, with the same
+pause, clear and filter controls as container logs. The agent reads them from the Supervisor API
+(`/supervisor/logs/follow` and the equivalents for the other sources), the same lines Home Assistant shows
+under Settings, System, Logs.
+
+* **Permission:** this uses the add-on's existing `hassio_api: true` and `hassio_role: manager`. That role lets
+  the add-on read any Home Assistant log, not only its own, so the dashboard restricts who may ask.
+* **Who can open what:** operators and administrators can open Supervisor, Core, DNS, Audio, Multicast and this
+  add-on's log. Only administrators can open the host (OS journal) log or another app's log by slug.
+  Viewers cannot open any. Each open is recorded on the Activity page with the user and the source.
+* Logs can contain tokens, addresses and personal data. Nothing is stored by Orchestrator; the text is passed
+  through to the browser and discarded when the dialog closes.
+* The agent only offers this when it runs inside the add-on (it needs the Supervisor token), so older agents
+  and non-Home Assistant monitor-only devices do not show the card. Reinstall or restart the add-on after the
+  server is updated so it downloads the new agent.
+
 ## Not tested
 
 Nothing here has run on real Home Assistant OS or a ComputeBlade. Covered by unit tests: capability
 trimming, command refusal, the server refusing placement, no Docker warning, the install script's
-syntax. Untested live: the add-on build and start, the Supervisor power calls, LEDs from inside an add-on.
+syntax, the log source whitelist and the role rules for opening logs. Untested live: the add-on build and start,
+the Supervisor power calls, LEDs from inside an add-on, and the Supervisor `/follow` log endpoints with the
+`Range: entries=:-N:` header (written from the Supervisor API docs, not run against a real Supervisor).

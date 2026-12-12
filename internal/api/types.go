@@ -165,6 +165,7 @@ const (
 	CapSSH              = "ssh"                // ssh.status, ssh.check, ssh.config, ssh.confirm and ssh.key
 	CapHWMetrics        = "hw-metrics"         // heartbeats carry disk and network rates, load, swap, clock and Raspberry Pi power flags
 	CapPower            = "power"              // device.power: graceful shutdown or restart of the whole machine
+	CapHALogs           = "ha-logs"            // stream kind "halogs": Home Assistant logs read through the Supervisor (add-on only)
 	CapDockerGC         = "docker-gc"          // docker.report and docker.prune, and DeploySpec.KeepImages (old worker images trimmed after a deploy)
 )
 
@@ -905,6 +906,9 @@ const (
 	StreamShell = "shell"
 	// StreamConsole is a terminal on the device itself, not inside a container.
 	StreamConsole = "console"
+	// StreamHALogs follows a Home Assistant log (Supervisor, Core, host, an app) through the Supervisor API.
+	// StreamRequest.Container names the source, for example "supervisor" or "addon:self".
+	StreamHALogs = "halogs"
 )
 
 // StreamRequest is a stream the control plane wants the agent to open.

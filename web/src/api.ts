@@ -583,6 +583,25 @@ export interface TunnelRoute {
   managed?: boolean;
 }
 
+export interface TunnelLogEntry {
+  seq: number;
+  time: string;
+  level: string;
+  host?: string;
+  event: string;
+  message: string;
+  /** The entry exactly as Cloudflare sent it. */
+  raw: unknown;
+}
+
+export interface TunnelLogPage {
+  entries: TunnelLogEntry[];
+  next: number;
+  status: "connecting" | "streaming" | "error";
+  error?: string;
+  hint?: "token";
+}
+
 export interface TunnelView {
   supported: boolean;
   enabled: boolean;
@@ -1625,6 +1644,13 @@ export const api = {
   ackContainerIssue: (id: string, container: string, undo = false) =>
     request<Device>("POST", `/api/devices/${id}/container-alerts/ack`, { container, undo }),
   ackNetworkNotice: (id: string) => request<Device>("POST", `/api/devices/${id}/network-notice/ack`),
+  tunnelLogs: (id: string, q: { after: number; level?: string; event?: string; host?: string }) => {
+    const p = new URLSearchParams({ after: String(q.after) });
+    if (q.level) p.set("level", q.level);
+    if (q.event) p.set("event", q.event);
+    if (q.host) p.set("host", q.host);
+    return request<TunnelLogPage>("GET", `/api/devices/${id}/tunnel/logs?${p}`);
+  },
   tunnel: (id: string) => request<TunnelView>("GET", `/api/devices/${id}/tunnel`),
   setTunnel: (id: string, token: string) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel`, { token }),
   updateTunnel: (id: string) => request<TunnelView>("POST", `/api/devices/${id}/tunnel/update`),

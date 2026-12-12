@@ -1,4 +1,4 @@
-#!/usr/bin/with-contenv sh
+#!/bin/sh
 # Downloads the agent from your Orchestrator server (checking the checksum the server publishes)
 # and runs it in monitor-only mode: it reports health and hardware and never touches Docker.
 set -eu
@@ -14,7 +14,8 @@ BIN=/data/orchestrator-agent
 echo "Downloading the agent ($ARCH) from $SERVER"
 curl -fsSL "$SERVER/downloads/orchestrator-agent-linux-$ARCH" -o "$BIN.new"
 # The install script served by the server carries the published checksums; use them when present.
-WANT=$(curl -fsSL "$SERVER/install.sh" 2>/dev/null | sed -n 's/^SUMS="\(.*\)"$/\1/p' | head -1)
+WANT=$(curl -fsSL "$SERVER/install.sh" 2>/dev/null | awk '/^SUMS="/ {f=1} f {print} f && /"$/ {exit}' | sed 's/^SUMS="//; s/"$//')
+[ -n "$WANT" ] || echo "warning: the server published no checksums, so the download could not be verified" >&2
 if [ -n "$WANT" ]; then
   WANT=$(printf '%s\n' "$WANT" | awk -v f="orchestrator-agent-linux-$ARCH" '$2 == f { print $1 }')
   if [ -n "$WANT" ] && [ "$(sha256sum "$BIN.new" | awk '{print $1}')" != "$WANT" ]; then

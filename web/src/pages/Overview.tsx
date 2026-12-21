@@ -7,6 +7,7 @@ import { DeploymentRow } from "./Projects";
 import { EventList } from "./Activity";
 import { pct, usePoll } from "../lib";
 import { cx } from "../lib";
+import { SetupBanner } from "./Setup";
 
 function Stat({ label, value, sub, tone }: { label: string; value: number | string; sub?: string; tone?: "ok" | "warn" | "bad" }) {
   return (
@@ -34,6 +35,8 @@ export default function OverviewPage() {
   return (
     <>
       <PageHeader title="Overview" description="Health of all your devices, containers and deployments." />
+
+      <SetupBanner />
 
       {inMaint.length > 0 && (
         <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

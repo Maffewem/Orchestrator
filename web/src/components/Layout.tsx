@@ -592,6 +592,7 @@ function CommandPalette({ onClose, admin }: { onClose: () => void; admin: boolea
   const all: Hit[] = [
     ...navGroups.flatMap((g) => g.items).filter((n) => (!n.admin || admin) && !n.ai).map((n) => ({ label: n.label, hint: "Page", to: n.to })),
     { label: "My account", hint: "Page", to: "/account" },
+    { label: "Setup guide", hint: "Page", to: "/setup" },
     ...data.projects.map((p) => ({ label: p.name, hint: "Project", to: `/projects/${p.id}` })),
     ...data.containers.map((c) => ({ label: c.name, hint: `Worker on ${c.device_name}`, to: `/workers/${c.device_id}/${encodeURIComponent(c.name)}` })),
     ...data.devices.map((d) => ({ label: d.name, hint: "Device", to: `/devices/${d.id}` })),

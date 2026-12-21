@@ -1,3 +1,4 @@
+import SetupPage from "./pages/Setup";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { api, ApiError, getToken, setToken, setUnauthorizedHandler, type Me } from "./api";
@@ -125,6 +126,7 @@ export default function App() {
           }
         >
           <Route index element={<OverviewPage />} />
+          <Route path="setup" element={<SetupPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/new" element={<NewProjectPage />} />
           <Route path="projects/:id/*" element={<ProjectPage />} />

@@ -109,9 +109,11 @@ func (s *Server) createBackup(ctx context.Context, d *store.Device, c *api.Conta
 	if err := s.store.CreateBackup(ctx, b); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.CreateCommand(ctx, d.ID, api.ActionBackup, c.ID, map[string]string{"backup_id": b.ID, "exclude": s.cfg.BackupDir}); err != nil {
+	cmd, err := s.store.CreateCommand(ctx, d.ID, api.ActionBackup, c.ID, map[string]string{"backup_id": b.ID, "exclude": s.cfg.BackupDir})
+	if err != nil {
 		return nil, err
 	}
+	b.CommandID = cmd.ID
 	s.event(ctx, d.ID, "info", "backup.queued", fmt.Sprintf("Backup of %s queued (%s)", c.Name, source))
 	return b, nil
 }
@@ -213,7 +215,8 @@ func (s *Server) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleRestoreBackup queues a restore into the container that still carries the backed-up
-// name on the original device: POST /api/backups/{id}/restore.
+// name on the original device: POST /api/backups/{id}/restore. With ?safety=1 the current data is
+// backed up first and the answer is the restore run; see saferestore.go.
 func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	b, ok := s.lookupBackup(w, r)
 	if !ok {
@@ -243,6 +246,15 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if target == "" {
 		writeError(w, http.StatusConflict, fmt.Sprintf("no container named %q on %s: deploy it again, then restore", b.ContainerName, d.Name))
+		return
+	}
+	if r.URL.Query().Get("safety") == "1" {
+		run, err := s.startSafeRestore(r.Context(), d, b)
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, run)
 		return
 	}
 	c, err := s.store.CreateCommand(r.Context(), d.ID, api.ActionRestore, target, map[string]string{"backup_id": b.ID})

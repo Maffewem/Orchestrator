@@ -285,7 +285,7 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 				return err
 			}
 			rt := &in.Runtime
-			rt.Ports, rt.WebPort, rt.Volumes, rt.Command, rt.Labels, rt.Network, rt.Restart = nil, "", nil, nil, nil, "", ""
+			rt.Ports, rt.WebPort, rt.PortNames, rt.Volumes, rt.Command, rt.Labels, rt.Network, rt.Restart = nil, "", nil, nil, nil, nil, "", ""
 			rt.Container, rt.Adopted, rt.Unsupported = "", false, nil
 		} else if n := src.Node; n != nil {
 			if err := cleanNode(n); err != nil {
@@ -346,6 +346,7 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 			return fmt.Errorf("port %q should look like 8080:80 or 53/udp", p)
 		}
 	}
+	cleanPortNames(&in.Runtime)
 	in.Runtime.WebPort = strings.TrimSpace(in.Runtime.WebPort)
 	if in.Runtime.WebPort != "" {
 		if n, err := strconv.Atoi(in.Runtime.WebPort); err != nil || n < 1 || n > 65535 {

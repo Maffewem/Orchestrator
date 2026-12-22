@@ -28,7 +28,8 @@ export function formatVolume(v: VolumeSpec): string {
 
 const PRESETS = [
   { label: "App data", path: "/data", hint: "Files the app writes" },
-  { label: "Database", path: "/var/lib/postgresql/data", hint: "PostgreSQL" },
+  { label: "PostgreSQL 18+", path: "/var/lib/postgresql", hint: "postgres:18 and newer images" },
+  { label: "PostgreSQL 17 and older", path: "/var/lib/postgresql/data", hint: "postgres:17 and older images" },
   { label: "MySQL / MariaDB", path: "/var/lib/mysql", hint: "MySQL data" },
   { label: "Uploads", path: "/app/uploads", hint: "User uploads" },
   { label: "Config", path: "/config", hint: "Settings files" },

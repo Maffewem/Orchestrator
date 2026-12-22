@@ -9,6 +9,8 @@ import { visitUrl } from "./Project";
 import { useCan } from "../components/auth";
 import { ago, clock, cx, duration, shortId, span, usePoll, useTick } from "../lib";
 import { confirmDialog } from "../components/dialogs";
+import DeploymentFix from "../components/DeploymentFix";
+import { useTechnical } from "../technical";
 
 type LogLine = { time: string; text: string; step: number };
 
@@ -42,6 +44,12 @@ export default function DeploymentPage() {
   const project = usePoll(() => (d ? api.project(d.project_id) : Promise.resolve(null)), 0, [d?.project_id]);
   const device = usePoll(() => (d ? api.device(d.device_id).catch(() => null) : Promise.resolve(null)), 0, [d?.device_id]);
   const domains = usePoll(() => (d ? api.projectDomains(d.project_id).catch(() => null) : Promise.resolve(null)), 0, [d?.project_id]);
+  // A failed deployment is only worth fixing while nothing newer replaced it. Previews are separate from production.
+  const history = usePoll(() => (d?.status === "failed" ? api.projectDeployments(d.project_id).catch(() => []) : Promise.resolve([])), 0, [d?.id, d?.status]);
+  const newest = d && history.data?.filter((x) => (x.preview_id ?? "") === (d.preview_id ?? "") && x.device_id === d.device_id).reduce((a, b) => (b.created_at > a.created_at ? b : a), d);
+  const newer = d && newest && newest.id !== d.id ? newest.id : undefined;
+  const technical = useTechnical();
+  const [details, setDetails] = useState<boolean | null>(null);
   const can = useCan("operator");
   const isAdmin = useCan("admin");
   const [retrying, setRetrying] = useState(false);
@@ -59,6 +67,8 @@ export default function DeploymentPage() {
   if (dep.error && !d) return <ErrorNote>{dep.error}</ErrorNote>;
   if (!d) return <Loading />;
   const total = span(d.started_at ?? d.created_at, d.finished_at);
+  // A failure leads with its explanation; the raw steps and log are one tap away.
+  const showDetails = d.status !== "failed" || (details ?? technical);
   const prod = domains.data?.production;
   const url = d.url ? d.url : prod?.enabled ? `https://${prod.hostname}` : project.data && d.spec.cloudflare ? null : project.data ? visitUrl(project.data, device.data) : null;
 
@@ -91,7 +101,7 @@ export default function DeploymentPage() {
               Cancel deployment
             </Button>
           )}
-          {can && <Button
+          {can && (d.status !== "failed" || newer) && <Button
             icon={<RotateCw className="size-4" />}
             loading={retrying}
             disabled={d.status === "queued" || d.status === "running"}
@@ -138,16 +148,45 @@ export default function DeploymentPage() {
 
       <SourceCard d={d} deviceName={device.data?.name} url={url} />
 
-      {d.error && (
-        <div className="mt-4">
-          <ErrorNote>{d.error}</ErrorNote>
-        </div>
+      {d.status === "failed" ? (
+        history.data && (project.data || project.error) && (
+          <DeploymentFix
+            key={d.id}
+            d={d}
+            project={project.data}
+            device={device.data}
+            newer={newer}
+            onStarted={(n) => {
+              setDetails(null);
+              nav(`/deployments/${n.id}`);
+              setLive(true);
+            }}
+          />
+        )
+      ) : (
+        d.error && (
+          <div className="mt-4">
+            <ErrorNote>{d.error}</ErrorNote>
+          </div>
+        )
       )}
 
-      <div className="-mx-4 mt-8 border-y border-neutral-200 bg-white sm:-mx-8">
-        <Timeline steps={d.steps ?? []} />
-        <LogView d={d} projectName={projectName} />
-      </div>
+      {d.status === "failed" && (
+        <button
+          type="button"
+          aria-expanded={showDetails}
+          onClick={() => setDetails(!showDetails)}
+          className="mt-6 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-neutral-700 hover:text-neutral-900"
+        >
+          {showDetails ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />} {showDetails ? "Hide" : "Show"} the steps and full log
+        </button>
+      )}
+      {showDetails && (
+        <div className={cx("-mx-4 border-y border-neutral-200 bg-white sm:-mx-8", d.status === "failed" ? "mt-2" : "mt-8")}>
+          <Timeline steps={d.steps ?? []} />
+          <LogView d={d} projectName={projectName} />
+        </div>
+      )}
     </>
   );
 }

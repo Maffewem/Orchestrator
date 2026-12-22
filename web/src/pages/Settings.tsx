@@ -3,10 +3,11 @@ import { useLocation, useNavigate } from "react-router";
 import { Archive, ArrowRightLeft, Bot, Cloud, Database, ShieldCheck, Github, Globe, KeyRound, Lock, Moon, Radar, Thermometer, HardDrive } from "lucide-react";
 import { api, type Settings } from "../api";
 import { settingsSections, useCrumbs } from "../components/Layout";
-import { Badge, Button, Card, CardHeader, CodeBlock, ErrorNote, Field, Loading, PageHeader, inputClass, SecretInput } from "../components/ui";
+import { Badge, Button, Card, CardHeader, CodeBlock, ErrorNote, Field, Loading, PageHeader, inputClass, SecretInput, Toggle } from "../components/ui";
 import { bytes, usePoll } from "../lib";
 import { copyText } from "../clipboard";
 import { getTheme, setTheme, type ThemeChoice } from "../theme";
+import { setTechnical, useTechnical } from "../technical";
 import { HTTPSSettings } from "../components/HTTPSSettings";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { SSOSettings } from "../components/SSOSettings";
@@ -17,6 +18,8 @@ import { ServerBackupsPanel } from "../components/ServerBackups";
 import { confirmDialog } from "../components/dialogs";
 import { EnrolTokens } from "../components/Rebuild";
 import { CloudflareDeploy } from "../components/CloudflareDeploy";
+
+type SettingsId = (typeof settingsSections)[number][0] | "temperature" | "cfdeploy";
 
 export default function SettingsPage() {
   useCrumbs([{ label: "Settings" }]);
@@ -122,8 +125,9 @@ export default function SettingsPage() {
     }
   };
 
-  const keywords: Record<string, string> = {
-    appearance: "appearance theme dark light",
+  // Typed by section so a new section without search words fails the build instead of the page.
+  const keywords: Record<SettingsId, string> = {
+    appearance: "appearance theme dark light technical details advanced logs expert",
     temperature: "temperature heat thermal warning critical alert",
     security: "security session lifetime password length https redirect",
     https: "https tls certificate lets encrypt dashboard hsts",
@@ -140,8 +144,9 @@ export default function SettingsPage() {
     mainserver: "main server move migrate promote device new server hand over standby",
     join: "join token tokens temporary enrolment enrol devices register card disk",
     agents: "server address agents ip url discovery offline recover network",
+    aiworkspace: "ai workspaces workspace claude assistant beta",
   };
-  const vis = (id: string) => !find.trim() || keywords[id].includes(find.trim().toLowerCase());
+  const vis = (id: SettingsId) => !find.trim() || keywords[id].includes(find.trim().toLowerCase());
 
   return (
     <div className="max-w-3xl">
@@ -164,7 +169,7 @@ export default function SettingsPage() {
         ))}
       </select>
       <input className={`${inputClass} mb-4 sm:max-w-xs`} type="search" placeholder="Search settings" aria-label="Search settings" value={find} onChange={(e) => setFind(e.target.value)} />
-      {Object.keys(keywords).every((k) => !vis(k)) && <p className="mb-4 text-sm text-neutral-500">No settings match. Try a word such as token, domain or theme.</p>}
+      {(Object.keys(keywords) as SettingsId[]).every((k) => !vis(k)) && <p className="mb-4 text-sm text-neutral-500">No settings match. Try a word such as token, domain or theme.</p>}
       <div className="space-y-6">
         {vis("appearance") && (
           <Collapsible
@@ -175,7 +180,7 @@ export default function SettingsPage() {
                 <Moon className="size-4" /> Appearance
               </span>
             }
-            subtitle="Light, dark, or follow this device."
+            subtitle="Light or dark, and how much technical detail to show."
           >
             <AppearanceChoice />
           </Collapsible>
@@ -691,6 +696,7 @@ function SecretBlock({ value }: { value: string }) {
 }
 
 function AppearanceChoice() {
+  const technical = useTechnical();
   const [choice, setChoice] = useState<ThemeChoice>(getTheme());
   return (
     <div className="space-y-3 p-5">
@@ -720,6 +726,13 @@ function AppearanceChoice() {
         </label>
       ))}
       <p className="text-sm text-neutral-500">Saved in this browser, so each device can use its own.</p>
+      <div className="flex items-center justify-between gap-6 border-t border-neutral-200 pt-4">
+        <div>
+          <p className="text-sm font-medium">Show technical details</p>
+          <p className="mt-0.5 text-sm text-neutral-500">Opens the steps and log of a failed deployment without an extra tap.</p>
+        </div>
+        <Toggle checked={technical} onChange={setTechnical} label="Show technical details" />
+      </div>
     </div>
   );
 }

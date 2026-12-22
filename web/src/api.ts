@@ -1753,6 +1753,8 @@ export const api = {
     }),
   closeStream: (id: string) => request<void>("DELETE", `/api/streams/${id}`),
   settings: () => request<Settings>("GET", "/api/settings"),
+  /** Paths an image declares with VOLUME, read from its registry. */
+  imageVolumes: (image: string) => request<{ image: string; volumes: string[]; error?: string }>("GET", `/api/image-volumes?image=${encodeURIComponent(image)}`),
   setGitHubToken: (token: string) =>
     request<{ connected: boolean; login?: string }>("PUT", "/api/settings/github", { token }),
   setCloudflare: (b: { token?: string; proxied?: boolean }) =>

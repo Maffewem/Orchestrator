@@ -155,6 +155,7 @@ func routeRole(pattern string) string {
 		"POST /api/devices/{id}/network-notice/ack":          true,
 		"POST /api/devices/{id}/container-alerts/ack":        true,
 		"GET /api/commands/{id}":                             true,
+		"GET /api/image-volumes":                             true,
 		"POST /api/devices/{id}/containers/{cid}/backup":     true,
 		"PUT /api/devices/{id}/workers/{name}/backup-policy": true,
 		"POST /api/backups/{id}/restore":                     true,

@@ -8,6 +8,7 @@ import { Button, ChipInput, ErrorNote, Field, Toggle, inputClass } from "../comp
 import { cx, usePoll } from "../lib";
 import { useCan } from "../components/auth";
 import { confirmDialog } from "../components/dialogs";
+import VolumeWizard, { VolumeList } from "../components/VolumeWizard";
 
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -83,6 +84,8 @@ export default function ProjectForm({
   const [busy, setBusy] = useState(false);
 
   // Unsaved edits are reported so a page can ask before throwing them away.
+  const [volWizard, setVolWizard] = useState(false);
+  const [volRaw, setVolRaw] = useState(false);
   const snapshot = JSON.stringify([name, deviceId, source, ports, webPort, dedicated, copyAddrs, env, volumes, restart, maxRetries, memoryMB]);
   const baseline = useRef(snapshot);
   const report = useRef(onDirty);
@@ -590,9 +593,15 @@ export default function ProjectForm({
           canEdit={isAdmin}
           copyLabel={viewingCopy || replicaView ? `${devices.data?.find((d) => d.id === viewing)?.name ?? ""} (${viewingCopy ? "replica" : "main"})` : undefined}
         />
-        <Field label="Volumes" hint="One per line: name:/path for a named volume, /host/path:/path for a folder, add :ro for read-only. Existing data stays when the container is recreated.">
-          <textarea className={cx(inputClass, "font-mono")} rows={3} value={volumes} onChange={(e) => setVolumes(e.target.value)} />
+        <Field as="div" label="Persistent volumes" hint="Data that survives redeploys. Managed volumes can be copied when the worker moves to another device or cluster node.">
+          {volRaw ? (
+            <textarea className={cx(inputClass, "font-mono")} rows={3} value={volumes} onChange={(e) => setVolumes(e.target.value)} />
+          ) : (
+            <VolumeList lines={lines(volumes)} onAdd={() => setVolWizard(true)} onRemove={(i) => setVolumes(lines(volumes).filter((_, j) => j !== i).join("\n"))} />
+          )}
+          <button type="button" className="mt-2 text-xs text-neutral-500 underline" onClick={() => setVolRaw(!volRaw)}>{volRaw ? "Back to the guided list" : "Edit as text"}</button>
         </Field>
+        {volWizard && <VolumeWizard workerName={name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => setVolumes([...lines(volumes), l].join("\n"))} />}
         {!isAdmin && (
           <p className="text-sm text-neutral-500">
             Only administrators can mount host folders (a /path source), because that gives the container access to the device itself. Named volumes are fine.

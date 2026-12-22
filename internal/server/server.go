@@ -402,6 +402,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/enrol-tokens", s.handleListEnrolTokens)
 	admin("POST /api/enrol-tokens", s.handleCreateEnrolToken)
 	admin("DELETE /api/enrol-tokens/{id}", s.handleRevokeEnrolToken)
+	admin("GET /api/image-volumes", s.handleImageVolumes)
 	admin("GET /api/images", s.handleListImages)
 	admin("POST /api/images", s.handleUploadImage)
 	admin("DELETE /api/images/{id}", s.handleDeleteImage)

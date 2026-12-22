@@ -1698,6 +1698,8 @@ export const api = {
   project: (id: string) => request<Project>("GET", `/api/projects/${id}`),
   createProject: (p: ProjectInput) => request<Project>("POST", "/api/projects", p),
   updateProject: (id: string, p: Partial<ProjectInput>) => request<Project>("PATCH", `/api/projects/${id}`, p),
+  /** Changes only the source and runtime settings given; the server keeps the rest. */
+  patchProject: (id: string, p: { source?: Partial<Source>; runtime?: Partial<Runtime> }) => request<Project>("PATCH", `/api/projects/${id}`, p),
   deleteProject: (id: string, removeContainer = false) =>
     request<void>("DELETE", `/api/projects/${id}${removeContainer ? "?remove_container=1" : ""}`),
   migrateProject: (id: string, body: { device_id: string; with_data: boolean; stop_source: boolean; from_backup?: boolean }) =>

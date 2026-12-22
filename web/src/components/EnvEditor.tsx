@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Plus, Trash2, Upload } from "lucide-react";
 import { mergeEnv, parseEnvDoc, SECRET_RE, serializeDoc, serializeEnv, type EnvDoc, type EnvRow } from "../env";
 import { cx } from "../lib";
@@ -16,13 +16,24 @@ export default function EnvEditor({ value, onChange }: { value: string; onChange
   const file = useRef<HTMLInputElement>(null);
   // Rows are local so blank, half-typed rows survive; only complete rows are emitted.
   const [doc, setDoc] = useState<EnvDoc>(() => parseEnvDoc(value));
+  // Changes made elsewhere on the page are read in; our own are already in `doc`.
+  const sent = useRef(value);
+  useEffect(() => {
+    if (value === sent.current) return;
+    sent.current = value;
+    setDoc(parseEnvDoc(value));
+  }, [value]);
+  const emit = (v: string) => {
+    sent.current = v;
+    onChange(v);
+  };
   const rows = doc.rows;
   const setLocal = (r: EnvRow[]) => setDoc({ ...doc, rows: r });
 
   const setRows = (r: EnvRow[]) => {
     const next = { ...doc, rows: r };
     setDoc(next);
-    onChange(serializeDoc(next).join("\n"));
+    emit(serializeDoc(next).join("\n"));
   };
   const edit = (i: number, patch: Partial<EnvRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const setMode = (r: boolean) => {
@@ -50,7 +61,7 @@ export default function EnvEditor({ value, onChange }: { value: string; onChange
     const merged = parseEnvDoc(value);
     const next = { ...merged, rows: mergeEnv(cur, inc) };
     setDoc(next);
-    onChange(serializeDoc(next).join("\n"));
+    emit(serializeDoc(next).join("\n"));
     setNote(`${f.name}: ${added} added, ${changed} changed, ${inc.length - added - changed} unchanged. Review, then save.`);
     if (file.current) file.current.value = "";
   }
@@ -100,7 +111,7 @@ export default function EnvEditor({ value, onChange }: { value: string; onChange
           rows={12}
           placeholder={"KEY=value\n# paste a whole .env file here, or drop one on this box"}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => emit(e.target.value)}
         />
       ) : (
         <div className="space-y-1.5">

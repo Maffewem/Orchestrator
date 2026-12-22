@@ -9,6 +9,9 @@ import { cx, usePoll } from "../lib";
 import { useCan } from "../components/auth";
 import { confirmDialog } from "../components/dialogs";
 import VolumeWizard, { VolumeList } from "../components/VolumeWizard";
+import GuidedProject, { type Autofill } from "../components/GuidedProject";
+import type { PortNames } from "../ports";
+import { useTechnical } from "../technical";
 
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -70,6 +73,7 @@ export default function ProjectForm({
     initial?.source ?? { type: "github", repo: "", branch: "main", context: "", dockerfile: "", auto_deploy: true },
   );
   const [ports, setPorts] = useState((initial?.runtime.ports ?? []).join("\n"));
+  const [portNames, setPortNames] = useState<PortNames>(initial?.runtime.port_names ?? {});
   const [webPort, setWebPort] = useState(initial?.runtime.web_port ?? "");
   const [dedicated, setDedicated] = useState<DedicatedIP | null>(initial?.runtime.dedicated ?? null);
   // Each other copy (replica) has its own address settings, by device id.
@@ -86,7 +90,7 @@ export default function ProjectForm({
   // Unsaved edits are reported so a page can ask before throwing them away.
   const [volWizard, setVolWizard] = useState(false);
   const [volRaw, setVolRaw] = useState(false);
-  const snapshot = JSON.stringify([name, deviceId, source, ports, webPort, dedicated, copyAddrs, env, volumes, restart, maxRetries, memoryMB]);
+  const snapshot = JSON.stringify([name, deviceId, source, ports, portNames, webPort, dedicated, copyAddrs, env, volumes, restart, maxRetries, memoryMB]);
   const baseline = useRef(snapshot);
   const report = useRef(onDirty);
   report.current = onDirty;
@@ -112,7 +116,7 @@ export default function ProjectForm({
 
   const renamedCF = !!initial && initial.source.type === "cloudflare" && isCF && name.trim() !== initial.name;
 
-  const device = deviceId || devices.data?.[0]?.id || "";
+  const device = deviceId || devices.data?.find((d) => !d.maintenance && !d.host.monitor_only)?.id || devices.data?.[0]?.id || "";
   // The copy whose own-address settings are shown: the main device, or a replica being viewed.
   const viewing = viewDeviceId || device;
   const viewingCopy = viewing !== device;
@@ -133,8 +137,27 @@ export default function ProjectForm({
       (source.compose_file ?? "") !== (initial.source.compose_file ?? ""));
   const hostBlocked = !isAdmin && (addsHostMount || composeChanged);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  // New projects start with the guided steps; the All options page edits the same values.
+  const technical = useTechnical();
+  const [modePick, setModePick] = useState<"guided" | "all" | null>(null);
+  const guided = !initial && (modePick ?? (technical ? "all" : "guided")) === "guided";
+  const [guidedStep, setGuidedStep] = useState(0);
+  const autofill = useRef<Autofill>({});
+  const projects = usePoll(() => (initial ? Promise.resolve([]) : api.projects()), 0, [!initial]);
+
+  const pickType = (type: Source["type"]) => {
+    autofill.current.repo = undefined;
+    set(
+      type === "cloudflare"
+        ? { type, cloudflare: source.cloudflare ?? { kind: "pages" }, node: undefined, repo: source.repo?.trim(), branch: source.branch || "main", auto_deploy: true }
+        : { type, cloudflare: undefined, node: source.type === "cloudflare" ? undefined : source.node },
+    );
+  };
+  // Ports and volumes typed before switching a new project to Compose or Cloudflare don't apply there.
+  const noRuntime = !initial && (isCF || source.type === "compose");
+
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
     setError(null);
     // The Cloudflare project is found by name. Renaming here does not rename it there.
     let src = source;
@@ -175,7 +198,7 @@ export default function ProjectForm({
         }
       }
       await onSubmit(
-        { name: name.trim(), device_id: isCF ? "" : device, source: src, runtime: { ports: lines(ports), web_port: webPort.trim(), dedicated: isCF || source.type === "compose" ? null : dedicated, copy_addresses: isCF || source.type === "compose" || Object.keys(copyAddrs).length === 0 ? undefined : copyAddrs, env: normalizeEnv(env), restart, max_retries: restart === "on-failure" ? Math.max(0, Math.floor(Number(maxRetries)) || 0) : 0, memory_mb: Math.max(0, Math.floor(Number(memoryMB)) || 0), volumes: lines(volumes) } },
+        { name: name.trim(), device_id: isCF ? "" : device, source: src, runtime: { ports: noRuntime ? [] : lines(ports), port_names: portNames, web_port: noRuntime ? "" : webPort.trim(), dedicated: isCF || source.type === "compose" ? null : dedicated, copy_addresses: isCF || source.type === "compose" || Object.keys(copyAddrs).length === 0 ? undefined : copyAddrs, env: normalizeEnv(env), restart, max_retries: restart === "on-failure" ? Math.max(0, Math.floor(Number(maxRetries)) || 0) : 0, memory_mb: Math.max(0, Math.floor(Number(memoryMB)) || 0), volumes: noRuntime ? [] : lines(volumes) } },
         previewsPick !== null && previewsPick !== previewsNow ? { enabled: previewsPick, max: saved.data?.settings.max || 5 } : undefined,
       );
       baseline.current = snapshot;
@@ -187,17 +210,69 @@ export default function ProjectForm({
     }
   }
 
+  const blockedNote = hostBlocked ? (
+    <p className="text-sm text-neutral-500">
+      Only administrators can add or change host folder mounts and Compose files, because they give containers control of the device. Remove the host folder
+      {source.type === "compose" ? " or leave the Compose file as it was" : ""} to save.
+    </p>
+  ) : isCF && !isAdmin ? (
+    <p className="text-sm text-neutral-500">Only administrators can change Cloudflare projects, because their builds run on the Orchestrator server itself.</p>
+  ) : null;
+
+  const modeSwitch = !initial && (
+    <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-sm" role="group" aria-label="How to fill this in">
+        {(["guided", "all"] as const).map((m) => (
+          <button type="button" key={m} aria-pressed={guided === (m === "guided")} onClick={() => setModePick(m)} className={cx("min-h-10 rounded-md px-3 font-medium transition-colors sm:min-h-8", guided === (m === "guided") ? "bg-white shadow-sm" : "text-neutral-500 hover:text-neutral-800")}>
+            {m === "guided" ? "Guided" : "All options"}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-neutral-500">Your answers carry across when you switch.</p>
+    </div>
+  );
+
+  if (guided) {
+    const some = (v?: unknown[]) => !!v?.length;
+    const node = source.node;
+    const extras = [
+      previewsOn && "previews",
+      some(source.include) || some(source.exclude) ? "build watch paths" : "",
+      (node?.install || node?.version || node?.output) && "build details",
+      isCF && (cfTarget.output || cfTarget.name || cfTarget.compatibility_date || node?.build) && "Cloudflare build details",
+      !isCF && source.type !== "compose" && Number(memoryMB) > 0 && `${memoryMB} MiB memory limit`,
+      !isCF && source.type !== "compose" && (restart !== "on-failure" || maxRetries !== "5") && "restart policy",
+      dedicated && !isCF && source.type !== "compose" && "own address on the network",
+    ].filter((x): x is string => !!x);
+    return (
+      <>
+        {modeSwitch}
+        <GuidedProject
+          step={guidedStep} setStep={setGuidedStep} auto={autofill}
+          source={source} set={set} setNode={setNode} pickType={pickType}
+          name={name} setName={setName} device={device} setDevice={setDeviceId} devices={devices.data} projects={projects.data}
+          ports={ports} setPorts={setPorts} portNames={portNames} setPortNames={setPortNames} webPort={webPort} setWebPort={setWebPort}
+          env={env} setEnv={setEnv} volumes={volumes} setVolumes={setVolumes}
+          connected={connected} repos={repos.data} isAdmin={isAdmin} extras={extras} blocked={blockedNote}
+          busy={busy} error={error} onCreate={() => submit()} onAll={() => setModePick("all")}
+        />
+      </>
+    );
+  }
+
   return (
+    <>
+    {modeSwitch}
     <form onSubmit={submit} className="space-y-8">
-      {!isCF && <p className="rounded-lg bg-neutral-50 px-4 py-2 text-sm text-neutral-600">Changes to the source, ports, address and environment are saved now but only take effect when the worker is redeployed. Redeploy runs the same source again with the new settings; a new commit or version is deployed from the Deployments tab.</p>}
+      {!isCF && initial && <p className="rounded-lg bg-neutral-50 px-4 py-2 text-sm text-neutral-600">Changes to the source, ports, address and environment are saved now but only take effect when the worker is redeployed. Redeploy runs the same source again with the new settings; a new commit or version is deployed from the Deployments tab.</p>}
       <fieldset className="space-y-4">
         <legend className="mb-3 text-base font-semibold">Source</legend>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { type: "github" as const, icon: Github, title: "GitHub repository", sub: "Build a Dockerfile or Node.js project on the device, redeploy on push" },
-            { type: "image" as const, icon: Package, title: "Container image", sub: "Pull an image from Docker Hub or any registry" },
-            { type: "compose" as const, icon: Layers, title: "Compose stack", sub: "Paste a docker-compose file that runs several services together" },
-            { type: "cloudflare" as const, icon: Cloud, title: "Cloudflare", sub: "Build here, deploy to Cloudflare Pages or Workers. No device needed" },
+            { type: "image" as const, icon: Package, title: "Docker image", sub: "Pull an image from Docker Hub or any registry" },
+            { type: "compose" as const, icon: Layers, title: "Docker Compose", sub: "Paste a docker-compose file that runs several services together" },
+            { type: "cloudflare" as const, icon: Cloud, title: "Cloudflare Pages or Workers", sub: "Build here, deploy to Cloudflare Pages or Workers. No device needed" },
           ]
             .filter((o) => o.type !== "cloudflare" || isAdmin || source.type === "cloudflare")
             .filter((o) => o.type !== "compose" || isAdmin || source.type === "compose")
@@ -205,13 +280,7 @@ export default function ProjectForm({
             <button
               type="button"
               key={o.type}
-              onClick={() =>
-                set(
-                  o.type === "cloudflare"
-                    ? { type: o.type, cloudflare: source.cloudflare ?? { kind: "pages" }, node: undefined, repo: source.repo?.trim(), branch: source.branch || "main", auto_deploy: true }
-                    : { type: o.type, cloudflare: undefined, node: source.type === "cloudflare" ? undefined : source.node },
-                )
-              }
+              onClick={() => pickType(o.type)}
               className={cx(
                 "rounded-xl border p-4 text-left transition-colors",
                 source.type === o.type ? "border-primary bg-blue-50/50 ring-1 ring-primary" : "border-neutral-200 bg-white hover:bg-neutral-50",
@@ -614,20 +683,13 @@ export default function ProjectForm({
       </fieldset>
 
       {error && <ErrorNote>{error}</ErrorNote>}
-      {hostBlocked && (
-        <p className="text-sm text-neutral-500">
-          Only administrators can add or change host folder mounts and Compose files, because they give containers control of the device. Remove the host folder
-          {source.type === "compose" ? " or leave the Compose file as it was" : ""} to save.
-        </p>
-      )}
-      {isCF && !isAdmin && (
-        <p className="text-sm text-neutral-500">Only administrators can change Cloudflare projects, because their builds run on the Orchestrator server itself.</p>
-      )}
+      {blockedNote}
       <div className="flex justify-end">
         <Button variant="primary" loading={busy} disabled={(!device && !isCF) || (isCF && !isAdmin) || hostBlocked}>
           {submitLabel}
         </Button>
       </div>
     </form>
+    </>
   );
 }

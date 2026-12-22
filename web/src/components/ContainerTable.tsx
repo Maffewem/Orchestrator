@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Archive, FileText, PackagePlus, Play, MoreHorizontal, RotateCw, Trash2, Square, SquareTerminal } from "lucide-react";
+import { Archive, ChevronRight, ExternalLink, FileText, PackagePlus, Play, MoreHorizontal, RotateCw, Trash2, Square, SquareTerminal } from "lucide-react";
 import { api, type Container, type FleetContainer } from "../api";
 import { Button, Empty, PopMenu, StatusDot, Table, Td } from "./ui";
 import { cx } from "../lib";
@@ -9,6 +9,10 @@ import { LiveLogs, Shell } from "./Streams";
 import { AdoptDialog, adoptable, isSystem, isUnowned } from "./Adopt";
 import { confirmWithOption } from "./dialogs";
 import { Pager, usePaged } from "./Pager";
+import { confirmStop } from "./confirmStop";
+import { stopWarning } from "../apps";
+import { whyStopped } from "../workerState";
+import { useTechnical } from "../technical";
 
 /** Reachable URLs for a container's published ports on its device. */
 export function endpoints(c: Container, addresses: string[]): string[] {
@@ -63,6 +67,7 @@ export default function ContainerTable({
   const [logs, setLogs] = useState<{ deviceId: string; c: Container } | null>(null);
   const [shell, setShell] = useState<{ deviceId: string; c: Container } | null>(null);
   const isAdmin = useCan("admin");
+  const technical = useTechnical();
   const canOperate = useCan("operator");
   const [sort, setSort] = useState<{ key: "name" | "device" | "image" | "status"; dir: 1 | -1 }>({ key: "name", dir: 1 });
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -90,6 +95,10 @@ export default function ContainerTable({
     } finally {
       setBusy(null);
     }
+  };
+
+  const stop = async (dev: string, c: Container) => {
+    if (await confirmStop(c)) run(dev, c, "container.stop");
   };
 
   const backup = async (dev: string, c: Container) => {
@@ -125,6 +134,7 @@ export default function ContainerTable({
   );
   const bulk = async (action: string, done: string) => {
     const targets = sorted.filter((c) => picked.has(keyOf(c)));
+    if (action === "container.stop" && !(await confirmStop(targets.length === 1 ? targets[0] : { name: `${targets.length} workers`, image: targets.find((c) => stopWarning(c.image))?.image }))) return;
     setError(null);
     let failed = 0;
     for (const c of targets) {
@@ -177,6 +187,13 @@ export default function ContainerTable({
     </>
   );
 
+  /** Docker's own words while it runs, and the reason in plain words when it doesn't. */
+  const statusText = (c: Container) => {
+    const why = whyStopped(c);
+    if (!why) return c.status;
+    return <span className={why.bad ? "text-bad" : undefined} title={c.status}>{why.text}</span>;
+  };
+
   const deviceCell = (c: FleetContainer | Container) =>
     "device_name" in c && (
       <>
@@ -188,21 +205,10 @@ export default function ContainerTable({
       </>
     );
 
-  const actionButtons = (c: Container | FleetContainer, dev: string) => {
-    const running = c.state === "running";
+  const menuItems = (c: Container | FleetContainer, dev: string) => {
     const system = isSystem(c);
     return (
       <>
-        {canOperate && !system && (running ? (
-          <Button size="sm" variant="ghost" title="Stop" loading={busy === c.id + "container.stop"} icon={<Square className="size-3.5" />} onClick={() => run(dev, c, "container.stop")} />
-        ) : (
-          <Button size="sm" variant="ghost" title="Start" loading={busy === c.id + "container.start"} icon={<Play className="size-3.5" />} onClick={() => run(dev, c, "container.start")} />
-        ))}
-        {canOperate && <Button size="sm" variant="ghost" title="Restart" loading={busy === c.id + "container.restart"} icon={<RotateCw className="size-3.5" />} onClick={() => run(dev, c, "container.restart")} />}
-        {canOperate && <Button size="sm" variant="ghost" title="Logs" icon={<FileText className="size-3.5" />} onClick={() => setLogs({ deviceId: dev, c })} />}
-        {isAdmin && running && !system && <Button size="sm" variant="ghost" title="Shell" icon={<SquareTerminal className="size-3.5" />} onClick={() => setShell({ deviceId: dev, c })} />}
-        {(canOperate || (isAdmin && adoptable(c))) && (
-          <PopMenu title="More actions" triggerClassName="flex size-7 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100" trigger={<MoreHorizontal className="size-4" />}>
               {canOperate && c.unstable && !system && (
                 <button
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-neutral-100"
@@ -240,6 +246,26 @@ export default function ContainerTable({
                   <Trash2 className="size-3.5" /> Remove
                 </button>
               )}
+      </>
+    );
+  };
+
+  const actionButtons = (c: Container | FleetContainer, dev: string) => {
+    const running = c.state === "running";
+    const system = isSystem(c);
+    return (
+      <>
+        {canOperate && !system && (running ? (
+          <Button size="sm" variant="ghost" title="Stop" loading={busy === c.id + "container.stop"} icon={<Square className="size-3.5" />} onClick={() => stop(dev, c)} />
+        ) : (
+          <Button size="sm" variant="ghost" title="Start" loading={busy === c.id + "container.start"} icon={<Play className="size-3.5" />} onClick={() => run(dev, c, "container.start")} />
+        ))}
+        {canOperate && <Button size="sm" variant="ghost" title="Restart" loading={busy === c.id + "container.restart"} icon={<RotateCw className="size-3.5" />} onClick={() => run(dev, c, "container.restart")} />}
+        {canOperate && <Button size="sm" variant="ghost" title="Logs" icon={<FileText className="size-3.5" />} onClick={() => setLogs({ deviceId: dev, c })} />}
+        {isAdmin && running && !system && <Button size="sm" variant="ghost" title="Shell" icon={<SquareTerminal className="size-3.5" />} onClick={() => setShell({ deviceId: dev, c })} />}
+        {(canOperate || (isAdmin && adoptable(c))) && (
+          <PopMenu title="More actions" triggerClassName="flex size-7 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100" trigger={<MoreHorizontal className="size-4" />}>
+              {menuItems(c, dev)}
             </PopMenu>
         )}
       </>
@@ -300,7 +326,7 @@ export default function ContainerTable({
                 <Td className="max-w-36 truncate font-mono text-xs">
                   <span title={c.image}>{c.image}</span>
                 </Td>
-                <Td className="min-w-24 text-neutral-600">{c.status}</Td>
+                <Td className="min-w-24 text-neutral-600">{statusText(c)}</Td>
                 <Td className="font-mono text-xs text-neutral-600">{ports(c) || "—"}</Td>
                 <Td className="text-xs whitespace-nowrap">{running && endpointLinks(c)}</Td>
                 <Td>
@@ -314,32 +340,43 @@ export default function ContainerTable({
       <ul className="divide-y divide-neutral-100 md:hidden">
         {paged.items.map((c) => {
           const dev = "device_id" in c ? c.device_id : deviceId!;
-          const eps = c.state === "running" ? endpointLinks(c) : null;
+          const running = c.state === "running";
+          const system = isSystem(c);
+          const url = running ? endpoints(c, addresses ?? ("device_addresses" in c ? c.device_addresses : []))[0] : undefined;
+          const item = "flex min-h-11 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-neutral-100";
           return (
             <li key={dev + c.id} className="px-4 py-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">{nameCell(c, dev)}</div>
-                <span className="shrink-0 text-xs text-neutral-500">{c.status}</span>
+              <div className="min-w-0">{nameCell(c, dev)}</div>
+              <p className="ml-4 mt-1 text-sm text-neutral-600">
+                {statusText(c)}
+                {showDevice && "device_name" in c && <span className="text-neutral-500"> on {c.device_name}</span>}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {url && !system && <a href={`http://${url}`} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium hover:bg-neutral-100"><ExternalLink className="size-4" /> Open</a>}
+                {canOperate && !running && !system && <Button size="sm" variant="secondary" loading={busy === c.id + "container.start"} icon={<Play className="size-4" />} onClick={() => run(dev, c, "container.start")}>Start</Button>}
+                {canOperate && <Button size="sm" loading={busy === c.id + "container.restart"} disabled={!running} className={running ? undefined : "hidden"} icon={<RotateCw className="size-4" />} onClick={() => run(dev, c, "container.restart")}>Restart</Button>}
+                {canOperate && <Button size="sm" icon={<FileText className="size-4" />} onClick={() => setLogs({ deviceId: dev, c })}>Logs</Button>}
+                {(canOperate || (isAdmin && adoptable(c))) && (
+                  <PopMenu title={`More for ${c.name}`} width={220} triggerClassName="inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100" trigger={<><MoreHorizontal className="size-4" /> More</>}>
+                    {canOperate && running && !system && <button className={item} onClick={() => stop(dev, c)}><Square className="size-3.5" /> Stop</button>}
+                    {isAdmin && running && !system && <button className={item} onClick={() => setShell({ deviceId: dev, c })}><SquareTerminal className="size-3.5" /> Open a shell</button>}
+                    {menuItems(c, dev)}
+                  </PopMenu>
+                )}
               </div>
-              <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-                {showDevice && "device_name" in c && (
-                  <>
-                    <dt className="text-neutral-500">Device</dt>
-                    <dd>{deviceCell(c)}</dd>
-                  </>
-                )}
-                <dt className="text-neutral-500">Image</dt>
-                <dd className="break-all font-mono text-xs leading-5">{c.image}</dd>
-                <dt className="text-neutral-500">Ports</dt>
-                <dd className="font-mono text-xs leading-5 text-neutral-700">{ports(c) || "—"}</dd>
-                {eps && (
-                  <>
-                    <dt className="text-neutral-500">Open</dt>
-                    <dd className="text-xs break-all leading-5">{eps}</dd>
-                  </>
-                )}
-              </dl>
-              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-neutral-100 pt-3">{actionButtons(c, dev)}</div>
+              <details className="group mt-2" open={technical || undefined}>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-sm font-medium text-neutral-600 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-4 transition-transform group-open:rotate-90" /> Details</summary>
+                <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+                  {showDevice && "device_name" in c && <><dt className="text-neutral-500">Device</dt><dd>{deviceCell(c)}</dd></>}
+                  {running && <><dt className="text-neutral-500">Address</dt><dd className="break-all text-xs leading-5">{endpointLinks(c).length ? endpointLinks(c) : "None"}</dd></>}
+                  <dt className="text-neutral-500">Image</dt>
+                  <dd className="break-all font-mono text-xs leading-5">{c.image}</dd>
+                  <dt className="text-neutral-500">Ports</dt>
+                  <dd className="font-mono text-xs leading-5 text-neutral-700">{ports(c) || "None"}</dd>
+                  <dt className="text-neutral-500">Docker says</dt>
+                  <dd className="text-xs leading-5">{c.status}</dd>
+                </dl>
+              </details>
             </li>
           );
         })}

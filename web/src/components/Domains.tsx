@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Globe, Lock, Plus, Search, Trash2 } from "lucide-react";
 import { api, type DomainRow, type DomainsView } from "../api";
@@ -6,6 +6,7 @@ import { Badge, Button, Card, CardHeader, CopyButton, Empty, ErrorNote, Field, L
 import { cx, usePoll } from "../lib";
 import { useCan } from "./auth";
 import { confirmDialog, notify } from "./dialogs";
+import { AddressChecks, AddressGuide } from "./AddressGuide";
 
 export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
@@ -71,7 +72,7 @@ function UrlLine({ label, host, enabled, row, onToggle, disabled, locked }: { la
   );
 }
 
-export default function DomainsPanel({ projectId }: { projectId: string }) {
+export default function DomainsPanel({ projectId, name = "this worker" }: { projectId: string; name?: string }) {
   const can = useCan("admin");
   const canOperate = useCan("operator");
   const q = usePoll(() => api.projectDomains(projectId), 15000, [projectId]);
@@ -80,6 +81,10 @@ export default function DomainsPanel({ projectId }: { projectId: string }) {
   const [filter, setFilter] = useState("");
   const [adding, setAdding] = useState<"domain" | "route" | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [guide, setGuide] = useState(false);
+  const [fresh, setFresh] = useState<string | null>(null);
+  // A change shows at once; the next poll takes over again, so statuses keep moving.
+  useEffect(() => setView(null), [q.data]);
   const v = view ?? q.data;
   if (!v) return q.error ? <ErrorNote>{q.error}</ErrorNote> : <Loading />;
 
@@ -100,6 +105,7 @@ export default function DomainsPanel({ projectId }: { projectId: string }) {
   const rows = v.domains.filter((d) => (d.hostname + (d.path ?? "")).includes(filter.trim().toLowerCase()));
   const prod = v.production;
   const prev = v.preview;
+  const served = !!prod?.enabled || v.domains.length > 0;
 
   return (
     <div className="space-y-8">
@@ -117,6 +123,19 @@ export default function DomainsPanel({ projectId }: { projectId: string }) {
             : "To reach it from outside, set up a Cloudflare Tunnel under Device > Settings, then route the URL through it."}
         </div>
       )}
+      {(served || can) && (
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-medium">Web address</h2>
+              {!served && <p className="text-sm text-neutral-500">It has none yet, so it only opens by the device's address and port.</p>}
+            </div>
+            {can && v.proxy === "ok" && <Button variant={served ? "secondary" : "primary"} icon={<Globe className="size-4" />} onClick={() => setGuide(true)}>{served ? "Change or add one" : "Give it a web address"}</Button>}
+          </div>
+          <AddressChecks projectId={projectId} v={v} focus={fresh} />
+        </section>
+      )}
+      {guide && <AddressGuide projectId={projectId} name={name} v={v} onClose={() => setGuide(false)} onDone={(r, host) => { setView(r); setFresh(host); setGuide(false); if (r.warnings?.length) notify(r.warnings.join(" ")); }} />}
       <Card>
         <CardHeader title="Worker URL" />
         {prod && prev ? (

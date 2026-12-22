@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, CircleCheck, Rocket, XCircle } from "lucide-react";
+import { AlertTriangle, CircleCheck, Copy, Rocket, XCircle } from "lucide-react";
 import { api, type Deployment, type Device, type Project, type Runtime, type Source } from "../api";
 import { diagnose, mappingHostPort, moveContainerPort, moveHostPort, nextFreePort, previousVersion, type Fix } from "../diagnose";
 import { SECRET_RE, parseEnv } from "../env";
+import { helpDetails } from "../helpDetails";
+import { copyText } from "../clipboard";
+import { portUsers } from "../ports";
 import { cx, usePoll } from "../lib";
 import { Button, Card, ErrorNote, Field, SecretInput, WarnNote, inputClass } from "./ui";
 import { isSystem } from "./Adopt";
@@ -25,20 +28,7 @@ export default function DeploymentFix({ d, project, device, newer, onStarted }: 
   // Host port to what uses it, from running containers and from what other projects are set to use.
   const taken = useMemo(() => {
     const m = new Map<number, string>();
-    for (const p of projects.data ?? []) {
-      if (p.id === d.project_id || !homes.has(p.device_id)) continue;
-      for (const x of p.runtime.ports ?? []) {
-        const hp = mappingHostPort(x);
-        if (hp) m.set(hp.port, p.name);
-      }
-    }
-    for (const dev of devices.data ?? []) {
-      if (!homes.has(dev.id)) continue;
-      for (const c of dev.containers ?? []) {
-        if (c.name === d.spec.service) continue;
-        for (const x of c.ports ?? []) if (x.public_port) m.set(x.public_port, c.name);
-      }
-    }
+    for (const [k, who] of portUsers(homes as Set<string>, devices.data ?? [], projects.data ?? [], { project: d.project_id, container: d.spec.service })) m.set(Number(k.split("/")[0]), who);
     for (const x of project?.runtime.ports ?? []) {
       const hp = mappingHostPort(x);
       if (hp && !m.has(hp.port)) m.set(hp.port, "this worker");
@@ -112,6 +102,8 @@ export default function DeploymentFix({ d, project, device, newer, onStarted }: 
         if (fix.kind === "port") {
           rt.ports = moveHostPort(p.runtime.ports, fix.port, Number(value));
           if (p.runtime.web_port === String(fix.port)) rt.web_port = value;
+          const names = p.runtime.port_names;
+          if (names?.[fix.port]) rt.port_names = { ...names, [value]: names[fix.port] };
         } else if (fix.kind === "app-port") rt.ports = moveContainerPort(p.runtime.ports, fix.port, Number(value));
         else if (fix.kind === "memory") rt.memory_mb = Number(value);
         else if (fix.kind === "no-memory-limit") rt.memory_mb = 0;
@@ -125,6 +117,31 @@ export default function DeploymentFix({ d, project, device, newer, onStarted }: 
     } finally {
       setBusy(false);
     }
+  }
+
+  // Previews and other people's failures can be asked about too, so this shows for everyone.
+  const [copied, setCopied] = useState<string | null>(null);
+  async function copyDetails() {
+    const version = await api.settings().then((s) => s.version, () => undefined);
+    const domains = await api.projectDomains(d.project_id).catch(() => null);
+    const rt = project?.runtime;
+    const text = helpDetails({
+      title: result.title,
+      error: d.error,
+      source: d.spec.cloudflare ? "Cloudflare" : d.spec.compose ? "Docker Compose" : d.spec.build || project?.source.type === "github" ? "GitHub repository" : "Docker image",
+      image: d.spec.build || d.spec.compose ? undefined : d.spec.image,
+      commit: d.commit?.sha,
+      device: device ? { os: device.host.platform || device.host.os, arch: device.host.arch, docker: device.host.docker?.version, agent: device.host.agent_version } : undefined,
+      server: version,
+      ports: rt?.ports ?? [],
+      volumes: rt?.volumes ?? [],
+      memoryMB: rt?.memory_mb ?? 0,
+      restart: rt?.restart ?? "",
+      env: rt?.env ?? [],
+      log,
+      hide: [d.commit?.repo, project?.source.repo?.trim(), domains?.base_domain, domains?.production?.hostname, ...(domains?.domains ?? []).map((x) => x.hostname)].filter((x): x is string => !!x),
+    });
+    setCopied((await copyText(text)) ? "" : text);
   }
 
   const previous = previousVersion(log, d.spec.cloudflare ? "cloudflare" : d.spec.compose ? "compose" : "image");
@@ -195,6 +212,11 @@ export default function DeploymentFix({ d, project, device, newer, onStarted }: 
           </div>
         </Card>
       )}
+      <div>
+        <Button variant="ghost" icon={<Copy className="size-4" />} onClick={copyDetails}>{copied === "" ? "Copied" : "Copy details to ask for help"}</Button>
+        <p className="mt-1 text-xs text-neutral-500">The error, versions, settings and last log lines. Values of settings, passwords and web addresses are left out. Read it through before you post it.</p>
+        {copied && <textarea className={cx(inputClass, "mt-2 font-mono text-xs")} rows={8} readOnly aria-label="Details to copy" value={copied} onFocus={(e) => e.target.select()} />}
+      </div>
     </div>
   );
 }

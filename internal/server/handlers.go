@@ -512,7 +512,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	o.Cloudflare = s.cfOverview(r.Context())
-	if o.RecentEvents, err = s.store.ListEvents(r.Context(), "", 10); err != nil {
+	if o.RecentEvents, err = s.store.ListEvents(r.Context(), "", 30); err != nil {
 		s.internal(w, err)
 		return
 	}

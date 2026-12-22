@@ -74,7 +74,7 @@ function Overview({ w, onChanged }: { w: Workspace; onChanged: () => void }) {
   ];
   return (
     <Card>
-      <CardHeader title="Workspace" subtitle="This is an ordinary worker with a tmux session inside, so logs, metrics, restarts and backups work from its worker page." action={<div className="flex items-center gap-2">{w.container_id && <PowerControls deviceId={w.device_id} containerId={w.container_id} state={w.state} onError={setError} onDone={onChanged} />}{w.container && <Link to={`/workers/${w.device_id}/${w.container}`}><Button size="sm">Worker page</Button></Link>}</div>} />
+      <CardHeader title="Workspace" subtitle="This is an ordinary worker with a tmux session inside, so logs, metrics, restarts and backups work from its worker page." action={<div className="flex items-center gap-2">{w.container_id && <PowerControls deviceId={w.device_id} containerId={w.container_id} name={w.container ?? "this workspace"} state={w.state} onError={setError} onDone={onChanged} />}{w.container && <Link to={`/workers/${w.device_id}/${w.container}`}><Button size="sm">Worker page</Button></Link>}</div>} />
       {error && <div className="px-5 pt-4"><ErrorNote>{error}. Stopping and starting needs the device's agent to be up to date; if it is offline or old, update it from the Updates page.</ErrorNote></div>}
       {!w.container_id && w.state !== "missing" && <p className="px-5 pt-4 text-sm text-neutral-500">The workspace container does not exist on the device yet, so it cannot be started from here. Saving its Permissions redeploys it.</p>}
       <dl className="grid grid-cols-[9rem_1fr] gap-y-2 p-5 text-sm">

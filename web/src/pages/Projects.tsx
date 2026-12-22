@@ -191,7 +191,7 @@ export default function ProjectsPage() {
                     <StatusDot status={w?.state ?? "exited"} />
                     {w ? (w.state === "running" ? "Running" : "Stopped") : "No worker"}
                   </span>
-                  {w && <div className="flex gap-1"><PowerControls deviceId={w.device_id} containerId={w.id} state={w.state} size="sm" onDone={fleet.reload} onError={setError} /></div>}
+                  {w && <div className="flex gap-1"><PowerControls deviceId={w.device_id} containerId={w.id} name={w.name} image={w.image} state={w.state} size="sm" onDone={fleet.reload} onError={setError} /></div>}
                 </div>
               );
             })()}

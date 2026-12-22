@@ -151,6 +151,10 @@ export interface Container {
   networks?: { name: string; ip?: string; mac?: string }[];
   /** Docker has restarted it repeatedly in the last few minutes, even if it is running right now. */
   unstable?: boolean;
+  /** Exit details of a stopped container, when the agent could read them. */
+  exit_inspected?: boolean;
+  oom_killed?: boolean;
+  stop_requested?: boolean;
 }
 
 export interface DiskVolume {
@@ -504,6 +508,8 @@ export interface Runtime {
   ports: string[];
   /** Host port that carries web traffic (tunnel, proxy, production URL); empty uses the first TCP port. */
   web_port?: string;
+  /** What each host port is for, such as {"8080": "Web page"}. */
+  port_names?: Record<string, string>;
   env: string[];
   command?: string[];
   restart: string;
@@ -1120,12 +1126,58 @@ export interface Backup {
   device_name: string;
   container_name: string;
   image: string;
-  source: "manual" | "scheduled";
+  /** "before-restore" is the copy taken so that a restore can be undone. */
+  source: "manual" | "scheduled" | "before-restore";
   status: "pending" | "complete" | "failed";
   size: number;
   error?: string;
   encrypted: boolean;
   created_at: string;
+}
+
+/** The latest restore of one worker, driven by the server. */
+export interface RestoreRun {
+  device_id: string;
+  container_name: string;
+  backup_id: string;
+  safety_id: string;
+  undo?: boolean;
+  status: "copying" | "restoring" | "done" | "failed";
+  error?: string;
+  /** When the backup being restored was taken. */
+  backup_taken: string;
+  started_at: string;
+  updated_at: string;
+  can_undo: boolean;
+}
+
+/** What a look inside a repository found; every value is a suggestion. */
+export interface RepoInspection {
+  repo: string;
+  branch: string;
+  kind: "" | "docker" | "node" | "static" | "compose";
+  build?: string;
+  start?: string;
+  port?: number;
+  compose_file?: string;
+  env_file?: string;
+  env: { key: string; value?: string; hint?: string; secret?: boolean }[];
+  error?: string;
+}
+
+export interface FoundImage {
+  name: string;
+  description: string;
+  official: boolean;
+  pulls: number;
+}
+
+export interface DomainCheck {
+  hostname: string;
+  url: string;
+  ok: boolean;
+  status?: number;
+  detail: string;
 }
 
 /** Downloads a backup archive through an authenticated request and saves it. */
@@ -1596,6 +1648,9 @@ export const api = {
   createBackup: (deviceId: string, containerId: string) =>
     request<Backup>("POST", `/api/devices/${deviceId}/containers/${containerId}/backup`),
   restoreBackup: (id: string) => request<Command>("POST", `/api/backups/${id}/restore`),
+  /** Copies the current data first, then restores. The server carries it through, so the page can be closed. */
+  safeRestore: (id: string) => request<RestoreRun>("POST", `/api/backups/${id}/restore?safety=1`),
+  restores: () => request<RestoreRun[]>("GET", "/api/restores"),
   deleteBackup: (id: string) => request<void>("DELETE", `/api/backups/${id}`),
   downloadBackup,
   me: (token?: string) => request<Me>("GET", "/api/auth/me", undefined, token),
@@ -1756,7 +1811,7 @@ export const api = {
   closeStream: (id: string) => request<void>("DELETE", `/api/streams/${id}`),
   settings: () => request<Settings>("GET", "/api/settings"),
   /** Paths an image declares with VOLUME, read from its registry. */
-  imageVolumes: (image: string) => request<{ image: string; volumes: string[]; error?: string }>("GET", `/api/image-volumes?image=${encodeURIComponent(image)}`),
+  imageVolumes: (image: string) => request<{ image: string; volumes: string[]; ports: number[]; error?: string }>("GET", `/api/image-volumes?image=${encodeURIComponent(image)}`),
   setGitHubToken: (token: string) =>
     request<{ connected: boolean; login?: string }>("PUT", "/api/settings/github", { token }),
   setCloudflare: (b: { token?: string; proxied?: boolean }) =>
@@ -1782,6 +1837,9 @@ export const api = {
   setBackupPlainKey: (enabled: boolean) => request<{ backup_plain_key: boolean }>("PUT", "/api/settings/backup-plain-key", { enabled }),
   setBackupPassword: (password: string) => request<{ backup_password_set: boolean }>("PUT", "/api/settings/backup-password", { password }),
   setBaseDomain: (base_domain: string) => request<{ base_domain: string }>("PUT", "/api/settings/domain", { base_domain }),
+  inspectRepo: (repo: string, branch: string, dir: string) => request<RepoInspection>("GET", `/api/github/inspect?${new URLSearchParams({ repo, branch, dir })}`),
+  searchImages: (q: string) => request<{ results: FoundImage[]; error?: string }>("GET", `/api/image-search?q=${encodeURIComponent(q)}`),
+  checkDomain: (id: string, hostname: string) => request<DomainCheck>("POST", `/api/projects/${id}/domains/check`, { hostname }),
   githubRepos: () => request<GitHubRepo[]>("GET", "/api/github/repos"),
 };
 

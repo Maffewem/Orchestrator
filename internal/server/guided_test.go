@@ -109,7 +109,9 @@ func TestCheckAddress(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
 	defer site.Close()
 	host := strings.TrimPrefix(site.URL, "http://")
-	check := func(ips ...string) domainCheck { return checkAddress(context.Background(), host, ips, []string{"http"}) }
+	check := func(ips ...string) domainCheck {
+		return checkAddress(context.Background(), host, ips, []string{"http"})
+	}
 	if v := check("127.0.0.1"); !v.OK || v.Status != 200 {
 		t.Errorf("answering site: %+v", v)
 	}

@@ -76,12 +76,14 @@ function containerNeed(d: Device, i: ContainerIssue, projects: Project[], canOpe
   const id = `container:${d.id}:${i.name}:${i.kind}`;
   const page = { to: `/workers/${d.id}/${encodeURIComponent(i.name)}`, label: "Open worker" };
   const open: Action = { do: "open", ...page };
-  const source = projects.find((p) => p.id === i.project_id)?.source.type;
+  const project = projects.find((p) => p.id === i.project_id);
   if (i.kind === "oom") {
-    const limit = i.mem_limit ? Math.round(i.mem_limit / 1048576) : 0;
+    // The reading is missing on agents that don't report statistics; the project's own setting is the same number.
+    const limit = i.mem_limit ? Math.round(i.mem_limit / 1048576) : (project?.runtime.memory_mb ?? 0);
+    const mb = Math.max(i.suggest_mb ?? 0, limit * 2);
     const why = limit ? `It ran out of memory. Its limit is ${limit} MiB.` : `It has no memory limit, so ${d.name} itself ran out of memory.`;
-    const fix = canOperate && i.project_id && limit && i.suggest_mb && i.suggest_mb > limit && (source === "github" || source === "image");
-    return { id, level: "critical", title: `${i.name} ran out of memory`, why, action: fix ? { do: "memory", device: d.id, project: i.project_id!, container: i.id, mb: i.suggest_mb!, label: `Raise limit to ${i.suggest_mb} MiB` } : open, more: fix ? page : undefined };
+    const fix = canOperate && project && limit > 0 && (project.source.type === "github" || project.source.type === "image");
+    return { id, level: "critical", title: `${i.name} ran out of memory`, why, action: fix ? { do: "memory", device: d.id, project: project.id, container: i.id, mb, label: `Raise limit to ${mb} MiB` } : open, more: fix ? page : undefined };
   }
   if (i.kind === "loop") return { id, level: "critical", title: `${i.name} keeps stopping`, why: "Docker starts it again each time, and it stops again. Its log, on the worker's page, usually says why.", action: open };
   if (i.kind === "dead") return { id, level: "critical", title: `${i.name} is stuck`, why: "Docker couldn't stop or remove it cleanly. Restarting the device usually clears it.", action: { do: "open", to: `/devices/${d.id}`, label: "Open device" }, more: page };

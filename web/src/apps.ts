@@ -2,7 +2,7 @@
 // one is stopped. Every value stays editable, so an entry only has to be a good starting point.
 // Sources are each app's own container documentation.
 
-export type AppSetting = { key: string; value?: string; hint: string; secret?: boolean };
+export type AppSetting = { key: string; value?: string; hint: string; secret?: boolean; /** The app stops without it. */ required?: boolean };
 
 export type KnownApp = {
   id: string;
@@ -53,9 +53,9 @@ export const APPS: KnownApp[] = [
   { id: "actual", name: "Actual Budget", about: "Plan and track your spending", by: "Actual Budget", image: "actualbudget/actual-server:latest", words: "money finance budget",
     ports: [{ name: "Web page", host: 5006, container: 5006 }], data: [["data", "/data"]] },
   { id: "postgres", name: "PostgreSQL", about: "Database for other apps", by: "Docker official image", image: "postgres:17", words: "database sql postgres",
-    ports: [{ name: "Database", host: 5432, container: 5432 }], data: [["data", "/var/lib/postgresql/data"]], env: [{ key: "POSTGRES_PASSWORD", hint: "Password for the postgres user", secret: true }] },
+    ports: [{ name: "Database", host: 5432, container: 5432 }], data: [["data", "/var/lib/postgresql/data"]], env: [{ key: "POSTGRES_PASSWORD", hint: "Password for the postgres user", secret: true, required: true }] },
   { id: "mariadb", name: "MariaDB", about: "Database for other apps", by: "Docker official image", image: "mariadb:11", words: "database sql mysql",
-    ports: [{ name: "Database", host: 3306, container: 3306 }], data: [["data", "/var/lib/mysql"]], env: [{ key: "MARIADB_ROOT_PASSWORD", hint: "Password for the root user", secret: true }] },
+    ports: [{ name: "Database", host: 3306, container: 3306 }], data: [["data", "/var/lib/mysql"]], env: [{ key: "MARIADB_ROOT_PASSWORD", hint: "Password for the root user", secret: true, required: true }] },
   { id: "redis", name: "Redis", about: "Fast store that other apps use for caching", by: "Docker official image", image: "redis:7", words: "cache database",
     ports: [{ name: "Database", host: 6379, container: 6379 }], data: [["data", "/data"]],
     note: "It has no password by default, so anything on your network can use it." },

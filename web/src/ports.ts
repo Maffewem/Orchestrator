@@ -54,6 +54,11 @@ export function formatPortRows(rows: PortRow[]): { ports: string[]; names: PortN
   return { ports, names };
 }
 
+/** The web port to store. Empty when only one port could be it, because the server then finds it by itself. */
+export function webPortFor(rows: PortRow[], pick?: PortRow): string {
+  return pick && rows.filter((r) => r.raw || r.proto !== "udp").length > 1 ? pick.host : "";
+}
+
 const protos = (p: PortRow["proto"]) => (p === "both" ? (["tcp", "udp"] as const) : [p]);
 
 export type PortUsers = Map<string, string>;

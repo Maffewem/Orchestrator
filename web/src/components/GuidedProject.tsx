@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, BadgeCheck, Box, Cloud, Github, Globe, Layers, L
 import { api, type Device, type FoundImage, type GitHubRepo, type NodeBuild, type Project, type RepoInspection, type Source } from "../api";
 import { APPS, imageName, searchApps, type AppSetting, type KnownApp } from "../apps";
 import { SECRET_RE, parseEnv, randomSecret, setEnvVar } from "../env";
-import { formatPortRows, parsePortRows, portProblem, portUsers, suggestHostPort, type PortNames, type PortRow } from "../ports";
+import { formatPortRows, parsePortRows, portProblem, portUsers, suggestHostPort, webPortFor, type PortNames, type PortRow } from "../ports";
 import { cx } from "../lib";
 import { Choice, StepBar } from "./Choice";
 import EnvEditor from "./EnvEditor";
@@ -105,7 +105,7 @@ export default function GuidedProject(p: {
     p.setPorts(auto.current.ports);
     p.setPortNames(f.names);
     const web = out.filter((r) => r.proto === "tcp");
-    p.setWebPort(web.length > 1 ? (web.find((r) => /^web/i.test(r.name)) ?? web[0]).host : "");
+    p.setWebPort(webPortFor(out, web.find((r) => /^web/i.test(r.name)) ?? web[0]));
   };
   const fillVolumes = (v: string[]) => {
     if (p.volumes.trim() && p.volumes !== auto.current.volumes) return;
@@ -194,9 +194,9 @@ export default function GuidedProject(p: {
   const kind = source.node ? (source.node.static ? "static" : "node") : "docker";
 
   // --- settings the app expects ------------------------------------------------------------------
-  const expected: AppSetting[] = source.type === "image" ? (app?.env ?? []) : usesRepo && found && !found.error ? found.env.map((v) => ({ key: v.key, value: v.value, hint: v.hint ?? "", secret: v.secret })) : [];
+  const expected: AppSetting[] = source.type === "image" ? (app?.env ?? []) : usesRepo && found && !found.error ? found.env.map((v) => ({ key: v.key, value: v.value, hint: v.hint ?? "", secret: v.secret, required: true })) : [];
   const values = new Map(parseEnv(p.env).map((r) => [r.key, r.value]));
-  const missing = expected.filter((v) => !values.get(v.key));
+  const missing = expected.filter((v) => v.required && !values.get(v.key));
   // Repository defaults are filled in once the list is first shown, so they can be seen and changed.
   const defaulted = useRef("");
   useEffect(() => {
@@ -231,7 +231,7 @@ export default function GuidedProject(p: {
   };
 
   const address = dev?.host.addresses?.[0];
-  const webHost = p.webPort || rows.find((r) => !r.raw && r.proto !== "udp")?.host;
+  const webHost = p.webPort || (rows.find((r) => !r.raw && r.proto === "tcp") ?? rows.find((r) => r.proto === "both"))?.host;
 
   return (
     <form onSubmit={onSubmit} className="space-y-6">
@@ -363,7 +363,7 @@ export default function GuidedProject(p: {
         <div className="space-y-6">
           {expected.length > 0 && (
             <div className="space-y-4 rounded-xl border border-neutral-200 bg-white p-4">
-              <p className="text-sm"><b>{app ? app.name : repo.split("/")[1]} expects these.</b> <span className="text-neutral-500">{app ? "From the app's own documentation." : `From ${found?.env_file} in the repository.`}</span></p>
+              <p className="text-sm"><b>{app ? `${app.name} reads these.` : `${repo.split("/")[1]} expects these.`}</b> <span className="text-neutral-500">{app ? "From the app's own documentation." : `From ${found?.env_file} in the repository.`}</span></p>
               {expected.map((v) => {
                 const secret = v.secret || SECRET_RE.test(v.key);
                 const val = values.get(v.key) ?? "";
@@ -444,9 +444,11 @@ export default function GuidedProject(p: {
 function Row({ label, children, onEdit }: { label: string; children: ReactNode; onEdit?: () => void }) {
   return (
     <div className="flex items-start gap-3 px-4 py-3">
-      <dt className="w-20 shrink-0 text-neutral-500">{label}</dt>
-      <dd className="min-w-0 flex-1 break-words">{children}</dd>
-      {onEdit && <dd><button type="button" onClick={onEdit} className="-my-1 min-h-8 px-1 font-medium text-primary hover:underline" aria-label={`Change ${label}`}>Change</button></dd>}
+      <div className="min-w-0 flex-1 sm:flex sm:gap-3">
+        <dt className="shrink-0 text-neutral-500 sm:w-20">{label}</dt>
+        <dd className="min-w-0 break-words">{children}</dd>
+      </div>
+      {onEdit && <button type="button" onClick={onEdit} className="-my-1 min-h-8 px-1 font-medium text-primary hover:underline" aria-label={`Change ${label}`}>Change</button>}
     </div>
   );
 }

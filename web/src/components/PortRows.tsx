@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { formatPortRows, parsePortRows, portProblem, suggestHostPort, type PortNames, type PortRow, type PortUsers } from "../ports";
+import { webPortFor, formatPortRows, parsePortRows, portProblem, suggestHostPort, type PortNames, type PortRow, type PortUsers } from "../ports";
 import { Button, WarnNote, inputClass } from "./ui";
 import { cx } from "../lib";
 
@@ -16,21 +16,20 @@ export default function PortRows({ lines, names, web, used, device, onChange }: 
     setRows(parsePortRows(lines, names));
   }, [lines, names]);
 
-  const webRow = rows.find((r) => r.host && r.host === web) ?? rows.find((r) => !r.raw && r.proto !== "udp");
+  const webRow = rows.find((r) => r.host && r.host === web) ?? rows.find((r) => !r.raw && r.proto === "tcp");
   const update = (next: PortRow[], nextWeb = webRow) => {
     setRows(next);
     const out = formatPortRows(next);
     sent.current = out.ports.join("\n");
-    const tcp = next.filter((r) => !r.raw && r.proto !== "udp");
-    // Only stored when there is a choice to make; the server uses the first TCP port otherwise.
+    const tcp = next.filter((r) => !r.raw && r.proto === "tcp");
     const pick = tcp.find((r) => r === nextWeb) ?? tcp[0];
-    onChange(out.ports, out.names, tcp.length > 1 && pick ? pick.host : "");
+    onChange(out.ports, out.names, webPortFor(next, pick));
   };
   const edit = (i: number, patch: Partial<PortRow>) => {
     const changed = { ...rows[i], ...patch };
     update(rows.map((r, j) => (j === i ? changed : r)), rows[i] === webRow ? changed : webRow);
   };
-  const tcpCount = rows.filter((r) => !r.raw && r.proto !== "udp").length;
+  const tcpCount = rows.filter((r) => !r.raw && r.proto === "tcp").length;
 
   return (
     <div className="space-y-3">
@@ -67,7 +66,7 @@ export default function PortRows({ lines, names, web, used, device, onChange }: 
                 </select>
               </label>
             </div>
-            {tcpCount > 1 && r.proto !== "udp" && (
+            {tcpCount > 1 && r.proto === "tcp" && (
               <label className="mt-3 flex items-center gap-2 text-sm"><input type="radio" name="web-port" checked={r === webRow} onChange={() => update(rows, r)} /> Main web page, used for its web address</label>
             )}
             {problem ? (

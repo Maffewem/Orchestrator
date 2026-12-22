@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Archive, ChevronRight, ExternalLink, FileText, PackagePlus, Play, MoreHorizontal, RotateCw, Trash2, Square, SquareTerminal } from "lucide-react";
+import { Archive, ChevronRight, ExternalLink, FileText, Loader2, PackagePlus, Play, MoreHorizontal, RotateCw, Trash2, Square, SquareTerminal } from "lucide-react";
 import { api, type Container, type FleetContainer } from "../api";
 import { Button, Empty, PopMenu, StatusDot, Table, Td } from "./ui";
 import { cx } from "../lib";
@@ -171,7 +171,7 @@ export default function ContainerTable({
         <Link to={`/projects/${c.project_id}`} className="ml-4 text-xs text-primary hover:underline">
           project: {c.project_name}
         </Link>
-      ) : (
+      ) : (c.compose_project || isUnowned(c)) && (
         <span className="ml-4 inline-flex flex-wrap items-center gap-1.5 align-middle">
           {c.compose_project && <span className="text-xs text-neutral-500">stack: {c.compose_project}</span>}
           {isUnowned(c) && (
@@ -191,7 +191,7 @@ export default function ContainerTable({
   const statusText = (c: Container) => {
     const why = whyStopped(c);
     if (!why) return c.status;
-    return <span className={why.bad ? "text-bad" : undefined} title={c.status}>{why.text}</span>;
+    return <span className={cx("inline-block md:min-w-36", why.bad && "text-bad")} title={c.status}>{why.text}</span>;
   };
 
   const deviceCell = (c: FleetContainer | Container) =>
@@ -354,10 +354,10 @@ export default function ContainerTable({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {url && !system && <a href={`http://${url}`} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 text-sm font-medium hover:bg-neutral-100"><ExternalLink className="size-4" /> Open</a>}
                 {canOperate && !running && !system && <Button size="sm" variant="secondary" loading={busy === c.id + "container.start"} icon={<Play className="size-4" />} onClick={() => run(dev, c, "container.start")}>Start</Button>}
-                {canOperate && <Button size="sm" loading={busy === c.id + "container.restart"} disabled={!running} className={running ? undefined : "hidden"} icon={<RotateCw className="size-4" />} onClick={() => run(dev, c, "container.restart")}>Restart</Button>}
                 {canOperate && <Button size="sm" icon={<FileText className="size-4" />} onClick={() => setLogs({ deviceId: dev, c })}>Logs</Button>}
                 {(canOperate || (isAdmin && adoptable(c))) && (
-                  <PopMenu title={`More for ${c.name}`} width={220} triggerClassName="inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100" trigger={<><MoreHorizontal className="size-4" /> More</>}>
+                  <PopMenu title={`More for ${c.name}`} width={220} triggerClassName="inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 px-3 text-sm font-medium hover:bg-neutral-100" trigger={<>{busy?.startsWith(c.id) ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-4" />} More</>}>
+                    {canOperate && running && <button className={item} onClick={() => run(dev, c, "container.restart")}><RotateCw className="size-3.5" /> Restart</button>}
                     {canOperate && running && !system && <button className={item} onClick={() => stop(dev, c)}><Square className="size-3.5" /> Stop</button>}
                     {isAdmin && running && !system && <button className={item} onClick={() => setShell({ deviceId: dev, c })}><SquareTerminal className="size-3.5" /> Open a shell</button>}
                     {menuItems(c, dev)}

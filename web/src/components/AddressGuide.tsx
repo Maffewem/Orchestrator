@@ -219,7 +219,7 @@ function AddressCheck({ projectId, a, v, startOpen }: { projectId: string; a: Ad
             {answers && <a href={check!.url} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-white hover:bg-primary-hover sm:h-9"><ExternalLink className="size-4" /> Open it</a>}
             {canOperate && <Button loading={busy} onClick={run}>Check now</Button>}
           </div>
-          <p className="text-xs text-neutral-500">The check runs from this server.{a.tunnel || a.status === "lan" ? "" : " If the server is on the same network as the device, it can pass while your router still blocks people outside. Try it once on mobile data."}</p>
+          <p className="text-xs text-neutral-500">The check runs from this server.{a.tunnel || v.lan_only ? "" : " If the server is on the same network as the device, it can pass while your router still blocks people outside. Try it once on mobile data."}</p>
         </div>
       )}
     </li>

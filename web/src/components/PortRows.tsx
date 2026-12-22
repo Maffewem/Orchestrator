@@ -5,7 +5,7 @@ import { Button, WarnNote, inputClass } from "./ui";
 import { cx } from "../lib";
 
 /** One named row per port, checked against what already runs on the device. `lines` stays the stored value. */
-export default function PortRows({ lines, names, web, used, device, onChange }: { lines: string[]; names: PortNames; /** Host port of the main web page. */ web: string; used: PortUsers; device: string; onChange: (lines: string[], names: PortNames, web: string) => void }) {
+export default function PortRows({ lines, names, web, used, device, onChange, onProblem }: { lines: string[]; names: PortNames; /** Host port of the main web page. */ web: string; used: PortUsers; device: string; onChange: (lines: string[], names: PortNames, web: string) => void; /** What is unfinished, because unfinished rows are not stored. */ onProblem?: (problem: string) => void }) {
   // Rows are local so half-typed ones survive; only complete rows reach the stored value.
   const [rows, setRows] = useState<PortRow[]>(() => parsePortRows(lines, names));
   const sent = useRef(lines.join("\n"));
@@ -15,6 +15,13 @@ export default function PortRows({ lines, names, web, used, device, onChange }: 
     sent.current = now;
     setRows(parsePortRows(lines, names));
   }, [lines, names]);
+
+  const unfinished = rows.some((r) => !r.raw && portProblem([r], 0, new Map())) ? "Fill in or remove the unfinished port." : "";
+  useEffect(() => {
+    onProblem?.(unfinished);
+    return () => onProblem?.("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unfinished]);
 
   const webRow = rows.find((r) => r.host && r.host === web) ?? rows.find((r) => !r.raw && r.proto === "tcp");
   const update = (next: PortRow[], nextWeb = webRow) => {

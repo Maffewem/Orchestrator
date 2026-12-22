@@ -4,6 +4,7 @@ import { useCrumbs } from "../components/Layout";
 import { Card, PageHeader } from "../components/ui";
 import { Empty } from "../components/ui";
 import { useCan } from "../components/auth";
+import { notify } from "../components/dialogs";
 import ProjectForm from "./ProjectForm";
 
 export default function NewProjectPage() {
@@ -18,11 +19,12 @@ export default function NewProjectPage() {
           submitLabel="Save and deploy"
           onSubmit={async (input, previews) => {
             const p = await api.createProject(input);
-            if (previews?.enabled) await api.setPreviewSettings(p.id, previews).catch(() => {});
+            if (previews?.enabled) await api.setPreviewSettings(p.id, previews).catch((e) => notify(`Previews couldn't be turned on: ${e instanceof Error ? e.message : String(e)}`));
             try {
               const d = await api.deployProject(p.id);
               nav(`/deployments/${d.id}`);
-            } catch {
+            } catch (e) {
+              notify(`${p.name} was created, but its first deployment couldn't start: ${e instanceof Error ? e.message : String(e)}`);
               nav(`/projects/${p.id}`);
             }
           }}

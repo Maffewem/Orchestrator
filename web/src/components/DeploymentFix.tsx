@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { AlertTriangle, CircleCheck, Copy, Rocket, XCircle } from "lucide-react";
 import { api, type Deployment, type Device, type Project, type Runtime, type Source } from "../api";
 import { diagnose, mappingHostPort, moveContainerPort, moveHostPort, nextFreePort, previousVersion, type Fix } from "../diagnose";
-import { SECRET_RE, parseEnv } from "../env";
+import { SECRET_RE, envText, parseEnv } from "../env";
 import { helpDetails } from "../helpDetails";
 import { copyText } from "../clipboard";
 import { portUsers } from "../ports";
@@ -37,7 +37,7 @@ export default function DeploymentFix({ d, project, device, newer, onStarted }: 
   }, [projects.data, devices.data, project, homes, d.project_id, d.spec.service]);
 
   const result = useMemo(() => {
-    const rows = parseEnv((project?.runtime.env ?? []).join("\n"));
+    const rows = parseEnv(envText(project?.runtime.env ?? []));
     return diagnose({
       error: d.error,
       log,

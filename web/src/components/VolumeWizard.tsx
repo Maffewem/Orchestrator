@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Database, FolderOpen, HardDrive, Plus, Trash2 } from "lucide-react";
 import { Button, Field, Modal, inputClass } from "./ui";
 import { cx } from "../lib";
 import { useCan } from "./auth";
+import { api } from "../api";
 
 /** A parsed volume line: `source:/path[:ro]`. */
 export interface VolumeSpec {
@@ -36,7 +37,7 @@ const PRESETS = [
 ];
 
 /** Friendly step-by-step creation of one volume. Named volumes are the portable choice: they are what "Copy volumes and data" and backups move between devices. */
-export default function VolumeWizard({ workerName, existing, onAdd, onClose }: { workerName: string; existing: string[]; onAdd: (line: string) => void; onClose: () => void }) {
+export default function VolumeWizard({ workerName, image, existing, onAdd, onClose }: { workerName: string; /** The ready-made image being deployed, when there is one. */ image?: string; existing: string[]; onAdd: (line: string) => void; onClose: () => void }) {
   const isAdmin = useCan("admin");
   const [step, setStep] = useState(0);
   const [kind, setKind] = useState<"named" | "folder">("named");
@@ -44,6 +45,35 @@ export default function VolumeWizard({ workerName, existing, onAdd, onClose }: {
   const [folder, setFolder] = useState("");
   const [path, setPath] = useState("/data");
   const [readOnly, setReadOnly] = useState(false);
+  const [declared, setDeclared] = useState<{ volumes: string[]; error?: string } | null>(null);
+  const [examples, setExamples] = useState(false);
+  const pathTouched = useRef(false);
+  const choosePath = (p: string) => {
+    pathTouched.current = true;
+    setPath(p);
+  };
+  const attached = existing.map((e) => parseVolume(e).path);
+
+  useEffect(() => {
+    if (!image) return;
+    let live = true;
+    api.imageVolumes(image).then(
+      (r) => {
+        if (!live) return;
+        setDeclared(r);
+        // Preselect the image's own path unless the person has already chosen one.
+        const first = r.volumes.find((v) => !attached.includes(v));
+        if (first && !pathTouched.current) setPath(first);
+      },
+      (e: Error) => live && setDeclared({ volumes: [], error: e.message }),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image]);
+  const found = declared?.volumes ?? [];
+  const showExamples = !image || examples || (declared !== null && found.length === 0);
 
   const source = kind === "named" ? name.trim() : folder.trim();
   const problem =
@@ -112,15 +142,37 @@ export default function VolumeWizard({ workerName, existing, onAdd, onClose }: {
       {step === 2 && (
         <div className="space-y-4">
           <Field label="Where the app reads and writes it" hint="The path inside the container. Pick a common one or type your own.">
-            <input className={cx(inputClass, "font-mono")} value={path} onChange={(e) => setPath(e.target.value)} autoFocus />
+            <input className={cx(inputClass, "font-mono")} value={path} onChange={(e) => choosePath(e.target.value)} autoFocus />
           </Field>
-          <div className="flex flex-wrap gap-2">
+          {image && declared === null && <p className="text-xs text-neutral-500">Checking where <span className="font-mono break-all">{image}</span> keeps its data…</p>}
+          {found.length > 0 && (
+            <div className="rounded-lg border border-primary/40 bg-primary/5 p-3">
+              <p className="text-xs font-medium">Declared by <span className="font-mono break-all">{image}</span></p>
+              {found.map((v) => (
+                <button key={v} type="button" aria-pressed={path === v} onClick={() => choosePath(v)} className="mt-1.5 flex w-full flex-wrap items-center gap-2 text-left text-sm">
+                  <span className={cx("size-3 shrink-0 rounded-full border", path === v ? "border-4 border-primary" : "border-neutral-400")} />
+                  <span className="min-w-0 font-mono break-all">{v}</span>
+                  {attached.includes(v) && <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-600">Already added</span>}
+                </button>
+              ))}
+              <p className="mt-2 text-xs text-neutral-500">The image says it keeps data here. It may write elsewhere too, so check its documentation.</p>
+            </div>
+          )}
+          {image && declared && found.length === 0 && (
+            <p className="text-xs text-neutral-500">
+              {declared.error ? <>Could not check <span className="font-mono break-all">{image}</span>: {declared.error}.</> : <><span className="font-mono break-all">{image}</span> does not say where it keeps data.</>} Check its documentation, or pick an example.
+            </p>
+          )}
+          {found.length > 0 && (
+            <button type="button" className="text-xs text-neutral-500 underline" onClick={() => setExamples(!examples)}>{examples ? "Hide common examples" : "Show common examples"}</button>
+          )}
+          {showExamples && <div className="flex flex-wrap gap-2">
             {PRESETS.map((p) => (
-              <button key={p.path} type="button" title={p.hint} onClick={() => setPath(p.path)} className={cx("rounded-full border px-2.5 py-1 text-xs", path === p.path ? "border-primary bg-primary/5" : "border-neutral-300 hover:bg-neutral-100")}>
+              <button key={p.path} type="button" title={p.hint} onClick={() => choosePath(p.path)} className={cx("rounded-full border px-2.5 py-1 text-xs", path === p.path ? "border-primary bg-primary/5" : "border-neutral-300 hover:bg-neutral-100")}>
                 {p.label} <span className="font-mono text-neutral-500">{p.path}</span>
               </button>
             ))}
-          </div>
+          </div>}
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
             Read-only (the app can read but not change it)

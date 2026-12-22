@@ -601,7 +601,7 @@ export default function ProjectForm({
           )}
           <button type="button" className="mt-2 text-xs text-neutral-500 underline" onClick={() => setVolRaw(!volRaw)}>{volRaw ? "Back to the guided list" : "Edit as text"}</button>
         </Field>
-        {volWizard && <VolumeWizard workerName={name} existing={lines(volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => setVolumes([...lines(volumes), l].join("\n"))} />}
+        {volWizard && <VolumeWizard workerName={name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => setVolumes([...lines(volumes), l].join("\n"))} />}
         {!isAdmin && (
           <p className="text-sm text-neutral-500">
             Only administrators can mount host folders (a /path source), because that gives the container access to the device itself. Named volumes are fine.

@@ -95,3 +95,23 @@ export function mergeEnv(existing: EnvRow[], incoming: EnvRow[]): EnvRow[] {
 }
 
 export const SECRET_RE = /(pass|secret|token|key|credential|private)/i;
+
+/** Sets one variable in .env text, leaving comments and the other lines as they are. */
+export function setEnvVar(text: string, key: string, value: string): string {
+  const doc = parseEnvDoc(text);
+  const row = doc.rows.find((r) => r.key === key);
+  if (row) row.value = value;
+  else doc.rows.push({ key, value });
+  return serializeDoc(doc).join("\n");
+}
+
+/** A random value for a secret nobody has to remember: 32 letters and digits. */
+export function randomSecret(): string {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  let out = "";
+  while (out.length < 32) {
+    // Bytes past the last full multiple are thrown away so every character is equally likely.
+    for (const b of crypto.getRandomValues(new Uint8Array(48))) if (b < 256 - (256 % abc.length) && out.length < 32) out += abc[b % abc.length];
+  }
+  return out;
+}

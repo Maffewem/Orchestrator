@@ -4,11 +4,14 @@ import { api } from "../api";
 import { Button } from "./ui";
 import { useCan } from "./auth";
 import { waitFor } from "./ContainerTable";
+import { confirmStop } from "./confirmStop";
 
 /** Start/stop and restart for one container; renders nothing for viewers. */
 export default function PowerControls({
   deviceId,
   containerId,
+  name,
+  image,
   state,
   size = "md",
   onDone,
@@ -16,6 +19,8 @@ export default function PowerControls({
 }: {
   deviceId: string;
   containerId: string;
+  name: string;
+  image?: string;
   state: string;
   size?: "sm" | "md";
   onDone?: () => void;
@@ -44,7 +49,7 @@ export default function PowerControls({
   return (
     <>
       {running ? (
-        <Button {...props} title="Stop" loading={busy === "container.stop"} icon={<Square className={cls} />} onClick={() => run("container.stop")}>
+        <Button {...props} title="Stop" loading={busy === "container.stop"} icon={<Square className={cls} />} onClick={async () => (await confirmStop({ name, image })) && run("container.stop")}>
           {small ? undefined : "Stop"}
         </Button>
       ) : (

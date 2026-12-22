@@ -22,13 +22,15 @@ type Backup struct {
 	DeviceName    string `json:"device_name"`
 	ContainerName string `json:"container_name"`
 	Image         string `json:"image"`
-	Source        string `json:"source"` // manual | scheduled
+	Source        string `json:"source"` // manual | scheduled | migration | before-restore
 	Status        string `json:"status"`
 	Size          int64  `json:"size"`
 	Error         string `json:"error,omitempty"`
 	// Encrypted means the file on disk is password-protected (see package backupcrypt).
 	Encrypted bool      `json:"encrypted"`
 	CreatedAt time.Time `json:"created_at"`
+	// CommandID is the agent command that makes the backup. It is set by the caller that queues it and not stored.
+	CommandID string `json:"-"`
 }
 
 const backupCols = `id, device_id, device_name, container_name, image, status, size, error, created_at, source, encrypted`

@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,8 @@ import (
 type imageVolumesView struct {
 	Image   string   `json:"image"`
 	Volumes []string `json:"volumes"`
+	// Ports are the TCP ports the image declares with EXPOSE, lowest first.
+	Ports []int `json:"ports"`
 	// Error says why the image could not be read; empty when Volumes is the real answer.
 	Error string `json:"error,omitempty"`
 }
@@ -170,10 +173,10 @@ func (r *registrySession) authorize(ctx context.Context, challenge string) error
 	return nil
 }
 
-func declaredVolumes(ctx context.Context, client *http.Client, image string) ([]string, error) {
+func declaredVolumes(ctx context.Context, client *http.Client, image string) (volumes []string, ports []int, err error) {
 	host, repo, ref, err := parseImageRef(image)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	r := &registrySession{client: client, base: "https://" + host + "/v2/" + repo}
 	type manifest struct {
@@ -190,7 +193,7 @@ func declaredVolumes(ctx context.Context, client *http.Client, image string) ([]
 	}
 	var m manifest
 	if err := r.get(ctx, r.base+"/manifests/"+ref, &m); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(m.Manifests) > 0 {
 		// VOLUME lines rarely differ between platforms, so any Linux build will do.
@@ -204,22 +207,23 @@ func declaredVolumes(ctx context.Context, client *http.Client, image string) ([]
 		}
 		m = manifest{}
 		if !tagPattern.MatchString(pick) {
-			return nil, errors.New("the image has no Linux build")
+			return nil, nil, errors.New("the image has no Linux build")
 		}
 		if err := r.get(ctx, r.base+"/manifests/"+pick, &m); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if !tagPattern.MatchString(m.Config.Digest) {
-		return nil, errors.New("this registry's image format is not supported")
+		return nil, nil, errors.New("this registry's image format is not supported")
 	}
 	var cfg struct {
 		Config struct {
 			Volumes map[string]struct{} `json:"Volumes"`
+			Ports   map[string]struct{} `json:"ExposedPorts"`
 		} `json:"config"`
 	}
 	if err := r.get(ctx, r.base+"/blobs/"+m.Config.Digest, &cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []string{}
 	for p := range cfg.Config.Volumes {
@@ -229,22 +233,30 @@ func declaredVolumes(ctx context.Context, client *http.Client, image string) ([]
 		}
 	}
 	slices.Sort(out)
-	return out, nil
+	ports = []int{}
+	for p := range cfg.Config.Ports {
+		num, proto, _ := strings.Cut(p, "/")
+		if n, err := strconv.Atoi(num); err == nil && n > 0 && n < 65536 && proto != "udp" {
+			ports = append(ports, n)
+		}
+	}
+	slices.Sort(ports)
+	return out, ports, nil
 }
 
 func (s *Server) handleImageVolumes(w http.ResponseWriter, r *http.Request) {
-	view := imageVolumesView{Image: strings.TrimSpace(r.URL.Query().Get("image")), Volumes: []string{}}
+	view := imageVolumesView{Image: strings.TrimSpace(r.URL.Query().Get("image")), Volumes: []string{}, Ports: []int{}}
 	if view.Image == "" || len(view.Image) > 400 {
 		writeError(w, http.StatusBadRequest, "image is required")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	volumes, err := declaredVolumes(ctx, registryClient(), view.Image)
+	volumes, ports, err := declaredVolumes(ctx, registryClient(), view.Image)
 	if err != nil {
 		view.Error = err.Error()
 	} else {
-		view.Volumes = volumes
+		view.Volumes, view.Ports = volumes, ports
 	}
 	writeJSON(w, http.StatusOK, view)
 }

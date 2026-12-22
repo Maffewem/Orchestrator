@@ -89,10 +89,12 @@ type PreviewBuild struct {
 type Runtime struct {
 	Ports []string `json:"ports"`
 	// WebPort is the host port that carries web traffic when a project publishes several; empty means the first TCP port.
-	WebPort string   `json:"web_port,omitempty"`
-	Env     []string `json:"env"`
-	Command []string `json:"command,omitempty"`
-	Restart string   `json:"restart"`
+	WebPort string `json:"web_port,omitempty"`
+	// PortNames says what each published host port is for, such as "DNS"; only the dashboard uses it.
+	PortNames map[string]string `json:"port_names,omitempty"`
+	Env       []string          `json:"env"`
+	Command   []string          `json:"command,omitempty"`
+	Restart   string            `json:"restart"`
 	// MaxRetries caps restarts for the on-failure policy (0 = unlimited). MemoryMB is a hard memory limit (0 = none).
 	MaxRetries int `json:"max_retries,omitempty"`
 	MemoryMB   int `json:"memory_mb,omitempty"`

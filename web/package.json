@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --experimental-strip-types --test src/env.test.ts src/diagnose.test.ts",
+    "test": "node --experimental-strip-types --test src/env.test.ts src/diagnose.test.ts src/guided.test.ts",
     "build": "tsc -b && vite build && touch dist/.gitkeep",
     "typecheck": "tsc -b"
   },

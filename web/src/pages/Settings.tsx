@@ -1,9 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { Archive, ArrowRightLeft, Bot, Cloud, Database, ShieldCheck, Github, Globe, KeyRound, Lock, Moon, Radar, Thermometer, HardDrive } from "lucide-react";
+import { Link, useLocation } from "react-router";
+import { Archive, ArrowRightLeft, Bot, ChevronRight, Cloud, Database, ShieldCheck, Github, Globe, KeyRound, Lock, Moon, Radar, Thermometer, HardDrive } from "lucide-react";
 import { api, type Settings } from "../api";
-import { settingsSections, useCrumbs } from "../components/Layout";
-import { Badge, Button, Card, CardHeader, CodeBlock, ErrorNote, Field, Loading, PageHeader, inputClass, SecretInput, Toggle } from "../components/ui";
+import { useCrumbs } from "../components/Layout";
+import { groupFor, groupLink, matchesSetting, settingsGroups, type SettingsId } from "../settingsIndex";
+import GitHubConnect from "../components/GitHubConnect";
+import { WorthDoing } from "./Setup";
+import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, PageHeader, inputClass, SecretInput, Toggle } from "../components/ui";
 import { bytes, usePoll } from "../lib";
 import { copyText } from "../clipboard";
 import { getTheme, setTheme, type ThemeChoice } from "../theme";
@@ -19,15 +22,9 @@ import { confirmDialog } from "../components/dialogs";
 import { EnrolTokens } from "../components/Rebuild";
 import { CloudflareDeploy } from "../components/CloudflareDeploy";
 
-type SettingsId = (typeof settingsSections)[number][0] | "temperature" | "cfdeploy";
-
 export default function SettingsPage() {
   useCrumbs([{ label: "Settings" }]);
   const settings = usePoll(api.settings, 0);
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [login, setLogin] = useState<string | null>(null);
   const [base, setBase] = useState<string | null>(null);
   const [baseMsg, setBaseMsg] = useState<string | null>(null);
   const [cfToken, setCfToken] = useState("");
@@ -36,28 +33,10 @@ export default function SettingsPage() {
   const [bkPw, setBkPw] = useState("");
   const [bkMsg, setBkMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [find, setFind] = useState("");
-  const navigate = useNavigate();
   const { hash } = useLocation();
 
   const s = settings.data;
   if (!s) return <Loading />;
-  const webhook = `${window.location.origin}${s.github.webhook_path}`;
-
-  const save = async (value: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.setGitHubToken(value);
-      setLogin(r.login ?? null);
-      setToken("");
-      settings.reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const cf = async (b: { token?: string; proxied?: boolean }, done: (r: Awaited<ReturnType<typeof api.setCloudflare>>) => string) => {
     setCfMsg(null);
     try {
@@ -114,6 +93,9 @@ export default function SettingsPage() {
   };
 
   const saveBase = async () => {
+    const next = (base ?? s.base_domain).trim();
+    if (next === s.base_domain) return;
+    if (s.base_domain && !(await confirmDialog({ title: next ? `Change the base domain to ${next}?` : "Remove the base domain?", message: `Every worker's address under ${s.base_domain} stops working${next ? `, and moves to ${next}` : ""}.`, confirmLabel: next ? "Change it" : "Remove it", danger: true }))) return setBase(s.base_domain);
     setBaseMsg(null);
     try {
       const r = await api.setBaseDomain(base ?? s.base_domain);
@@ -125,51 +107,38 @@ export default function SettingsPage() {
     }
   };
 
-  // Typed by section so a new section without search words fails the build instead of the page.
-  const keywords: Record<SettingsId, string> = {
-    appearance: "appearance theme dark light technical details advanced logs expert",
-    temperature: "temperature heat thermal warning critical alert",
-    security: "security session lifetime password length https redirect",
-    https: "https tls certificate lets encrypt dashboard hsts",
-    sso: "sso single sign-on oidc cloudflare access google github login",
-    github: "github token webhook repositories",
-    cloudflare: "cloudflare dns token zone",
-    cfdeploy: "cloudflare pages workers deploy account id wrangler",
-    ssl: "ssl https certificates caddy",
-    domains: "domains base domain wildcard",
-    backups: "backup password encrypt",
-    images: "image retention docker prune build cache keep versions",
-    graphs: "graph history retention metrics cpu memory temperature sd card storage downsample days",
-    serverbackup: "server backup restore database schedule download",
-    mainserver: "main server move migrate promote device new server hand over standby",
-    join: "join token tokens temporary enrolment enrol devices register card disk",
-    agents: "server address agents ip url discovery offline recover network",
-    aiworkspace: "ai workspaces workspace claude assistant beta",
-  };
-  const vis = (id: SettingsId) => !find.trim() || keywords[id].includes(find.trim().toLowerCase());
+  const query = find.trim();
+  const group = groupFor(hash);
+  // A search looks everywhere; otherwise only the group that is open is shown.
+  const vis = (id: SettingsId) => (query ? matchesSetting(id, query) : !!group?.sections.includes(id));
+  const found = settingsGroups.flatMap((g) => g.sections).filter((id) => matchesSetting(id, query)).length;
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Settings" />
-      {/* The section list lives in the sidebar on wide screens; on phones and tablets it is a native picker here. */}
-      <select
-        aria-label="Jump to section"
-        className={`${inputClass} mb-3 lg:hidden`}
-        value={settingsSections.some(([id]) => hash === `#${id}`) ? hash.slice(1) : ""}
-        onChange={(e) => {
-          const id = e.target.value;
-          if (!id) return;
-          navigate({ hash: `#${id}` }, { replace: true });
-          requestAnimationFrame(() => document.getElementById(`sec-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
-        }}
-      >
-        <option value="">Jump to section…</option>
-        {settingsSections.filter(([id]) => vis(id)).map(([id, name]) => (
-          <option key={id} value={id}>{name}</option>
-        ))}
-      </select>
-      <input className={`${inputClass} mb-4 sm:max-w-xs`} type="search" placeholder="Search settings" aria-label="Search settings" value={find} onChange={(e) => setFind(e.target.value)} />
-      {(Object.keys(keywords) as SettingsId[]).every((k) => !vis(k)) && <p className="mb-4 text-sm text-neutral-500">No settings match. Try a word such as token, domain or theme.</p>}
+      {group && !query ? (
+        <PageHeader title={group.name} description={group.about} back={{ to: "/settings", label: "All settings" }} />
+      ) : (
+        <PageHeader title="Settings" />
+      )}
+      {(!group || query) && <input className={`${inputClass} mb-4 sm:max-w-sm`} type="search" placeholder="Try hot, password or space" aria-label="Search settings" value={find} onChange={(e) => setFind(e.target.value)} />}
+      {query && found === 0 && <p className="mb-4 text-sm text-neutral-500">Nothing for "{query}". Try a simpler word, such as backup or domain.</p>}
+      {!group && !query && (
+        <>
+          <WorthDoing />
+          <Card className="mb-6">
+            <ul className="divide-y divide-neutral-200">
+              {settingsGroups.map((g) => (
+                <li key={g.id}>
+                  <Link to={groupLink(g)} className="flex min-h-14 items-center gap-4 px-5 py-3 first:rounded-t-xl last:rounded-b-xl hover:bg-neutral-50">
+                    <span className="min-w-0 flex-1"><span className="block font-medium">{g.name}</span><span className="block text-sm text-neutral-500">{g.about}</span></span>
+                    <ChevronRight className="size-4 shrink-0 text-neutral-400" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
       <div className="space-y-6">
         {vis("appearance") && (
           <Collapsible
@@ -251,68 +220,15 @@ export default function SettingsPage() {
         <Collapsible
           id="github"
           defaultOpen={!s.github.connected}
-          openLabel="Set up"
             title={
               <span className="flex items-center gap-2">
                 <Github className="size-4" /> GitHub
               </span>
             }
             subtitle="Deploy from repositories and redeploy on every push."
-            action={s.github.connected ? <Badge tone="ok">Connected{login ? ` as ${login}` : ""}</Badge> : <Badge>Not connected</Badge>}
+            action={s.github.connected ? <Badge tone="ok">Connected</Badge> : <Badge>Not connected</Badge>}
         >
-          <div className="space-y-6 p-5">
-            <div>
-              <p className="mb-2 text-sm font-medium">1. Access token</p>
-              <div className="mb-3">
-                <Help title="How to create the token">
-                  <p>
-                    Create a fine-grained personal access token with read-only <b>Contents</b> and <b>Metadata</b> access to the repositories you want to
-                    deploy. It is used to list repositories, read commits and clone private repositories on your devices. Public repositories work without one.
-                  </p>
-                </Help>
-              </div>
-              <div className="flex gap-2">
-                <SecretInput
-                  className={inputClass}
-                  placeholder={s.github.connected ? "Paste a new token to replace the current one" : "github_pat_…"}
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                />
-                <Button variant="primary" loading={busy} disabled={!token.trim()} onClick={() => save(token)}>
-                  Connect
-                </Button>
-                {s.github.connected && (
-                  <Button variant="danger" onClick={() => save("")}>
-                    Disconnect
-                  </Button>
-                )}
-              </div>
-              {error && (
-                <div className="mt-3">
-                  <ErrorNote>{error}</ErrorNote>
-                </div>
-              )}
-            </div>
-            <div>
-              <p className="mb-2 text-sm font-medium">2. Push webhook</p>
-              <div className="mb-3">
-                <Help title="How to add the webhook">
-                  <p>
-                    In each repository go to <b>Settings → Webhooks → Add webhook</b>, use content type <code>application/json</code>, the secret
-                    below, and the <b>Just the push event</b> option. The dashboard must be reachable from GitHub for this to work.
-                  </p>
-                </Help>
-              </div>
-              <div className="space-y-3">
-                <Field label="Payload URL">
-                  <CodeBlock code={webhook} />
-                </Field>
-                <Field label="Secret">
-                  <SecretBlock value={s.github.webhook_secret} />
-                </Field>
-              </div>
-            </div>
-          </div>
+          <GitHubConnect s={s} onChanged={settings.reload} secretBlock={(v) => <SecretBlock value={v} />} />
         </Collapsible>
         )}
 
@@ -433,8 +349,8 @@ export default function SettingsPage() {
           <div className="p-5">
             <p className="mb-1 text-sm font-medium">Base domain</p>
             <div className="flex gap-2">
-              <input className={inputClass} placeholder="example.com" value={base ?? s.base_domain} onChange={(e) => setBase(e.target.value)} />
-              <Button variant="primary" onClick={saveBase}>
+              <input className={inputClass} placeholder="example.com" value={base ?? s.base_domain} onChange={(e) => setBase(e.target.value)} onKeyDown={(e) => e.key === "Enter" && saveBase()} />
+              <Button variant="primary" disabled={(base ?? s.base_domain).trim() === s.base_domain} onClick={saveBase}>
                 Save
               </Button>
             </div>
@@ -596,7 +512,7 @@ export default function SettingsPage() {
         </Collapsible>
         )}
 
-        <Card>
+        {!group && !query && <Card>
           <CardHeader title="About" />
           <dl className="space-y-2 p-5 text-sm">
             <div className="flex justify-between">
@@ -608,7 +524,7 @@ export default function SettingsPage() {
               <dd>every {s.heartbeat_interval_seconds}s</dd>
             </div>
           </dl>
-        </Card>
+        </Card>}
       </div>
     </div>
   );
@@ -729,7 +645,7 @@ function AppearanceChoice() {
       <div className="flex items-center justify-between gap-6 border-t border-neutral-200 pt-4">
         <div>
           <p className="text-sm font-medium">Show technical details</p>
-          <p className="mt-0.5 text-sm text-neutral-500">Opens the steps and log of a failed deployment without an extra tap.</p>
+          <p className="mt-0.5 text-sm text-neutral-500">For experienced users. New projects start on All options, and logs, routine events and worker details are open already.</p>
         </div>
         <Toggle checked={technical} onChange={setTechnical} label="Show technical details" />
       </div>
@@ -777,14 +693,18 @@ function GraphHistorySettings() {
 function ImageRetentionSettings({ value, onSaved }: { value: Settings["docker_gc"]; onSaved: () => void }) {
   const [v, setV] = useState(value);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const save = async () => {
+  // Each change is saved as it is made; a refused one goes back to what is stored.
+  const save = async (patch: Partial<typeof v>) => {
+    const next = { ...v, ...patch };
+    setV(next);
     setMsg(null);
     try {
-      const { next_run: _n, ...body } = v;
+      const { next_run: _n, ...body } = next;
       await api.setDockerGC(body);
       setMsg({ ok: true, text: "Saved. Applies to the next deployment and the next scheduled prune." });
       onSaved();
     } catch (e) {
+      setV(value);
       setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
     }
   };
@@ -797,13 +717,13 @@ function ImageRetentionSettings({ value, onSaved }: { value: Settings["docker_gc
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Versions to keep per worker" hint="0 keeps every version. 3 keeps the newest three, including the running one.">
-          <input className={`${inputClass} max-w-[8rem]`} type="number" min={0} max={100} value={v.keep} onChange={(e) => setV({ ...v, keep: Number(e.target.value) })} />
+          <NumberInput min={0} max={100} value={v.keep} onCommit={(keep) => save({ keep })} />
         </Field>
         <Field label="Size budget per device (GB)" hint="0 for none. Over the budget, the oldest versions go first; the newest of each worker always stays.">
-          <input className={`${inputClass} max-w-[8rem]`} type="number" min={0} value={v.max_gb} onChange={(e) => setV({ ...v, max_gb: Number(e.target.value) })} />
+          <NumberInput min={0} value={v.max_gb} onCommit={(max_gb) => save({ max_gb })} />
         </Field>
         <Field label="Scheduled prune">
-          <select className={`${inputClass} max-w-xs`} value={v.mode} onChange={(e) => setV({ ...v, mode: e.target.value as typeof v.mode })}>
+          <select className={`${inputClass} max-w-xs`} value={v.mode} onChange={(e) => save({ mode: e.target.value as typeof v.mode })}>
             <option value="off">Off</option>
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
@@ -811,12 +731,12 @@ function ImageRetentionSettings({ value, onSaved }: { value: Settings["docker_gc
         </Field>
         {v.mode !== "off" && (
           <Field label="Time (HH:MM)" hint={`Time zone ${v.tz}.${value.next_run ? ` Next run ${new Date(value.next_run).toLocaleString()}.` : ""}`}>
-            <input className={`${inputClass} max-w-[8rem]`} value={v.time} onChange={(e) => setV({ ...v, time: e.target.value })} />
+            <input className={`${inputClass} max-w-[8rem]`} type="time" value={v.time} onChange={(e) => setV({ ...v, time: e.target.value })} onBlur={() => v.time !== value.time && save({})} />
           </Field>
         )}
         {v.mode === "weekly" && (
           <Field label="Day">
-            <select className={`${inputClass} max-w-xs`} value={v.weekday} onChange={(e) => setV({ ...v, weekday: Number(e.target.value) })}>
+            <select className={`${inputClass} max-w-xs`} value={v.weekday} onChange={(e) => save({ weekday: Number(e.target.value) })}>
               {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select>
           </Field>
@@ -824,17 +744,14 @@ function ImageRetentionSettings({ value, onSaved }: { value: Settings["docker_gc
       </div>
       {v.mode !== "off" && (
         <div className="space-y-2 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={v.dangling} onChange={(e) => setV({ ...v, dangling: e.target.checked })} /> Remove untagged images</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={v.dangling} onChange={(e) => save({ dangling: e.target.checked })} /> Remove untagged images</label>
           <label className="flex flex-wrap items-center gap-2">
-            <input type="checkbox" checked={v.build_cache} onChange={(e) => setV({ ...v, build_cache: e.target.checked })} /> Remove build cache older than
-            <input className={`${inputClass} w-20`} type="number" min={1} value={v.cache_days} onChange={(e) => setV({ ...v, cache_days: Number(e.target.value) })} /> days
+            <input type="checkbox" checked={v.build_cache} onChange={(e) => save({ build_cache: e.target.checked })} /> Remove build cache older than
+            <NumberInput className="w-20" label="Days to keep build cache" min={1} max={365} value={v.cache_days} onCommit={(cache_days) => save({ cache_days })} /> days
           </label>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save}>Save</Button>
-        {msg && (msg.ok ? <span className="text-sm text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote>)}
-      </div>
+      <SaveNote msg={msg} />
     </div>
   );
 }
@@ -843,10 +760,13 @@ function TemperatureSettings({ value, onSaved }: { value: Settings["temperature"
   const [warn, setWarn] = useState(value.warn_c);
   const [crit, setCrit] = useState(value.crit_c);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const save = async () => {
+  const save = async (w: number, c: number) => {
+    setWarn(w);
+    setCrit(c);
+    if (w >= c) return setMsg({ ok: false, text: "Not saved yet: the warning has to be lower than the critical temperature." });
     setMsg(null);
     try {
-      await api.setTemperature({ warn_c: warn, crit_c: crit });
+      await api.setTemperature({ warn_c: w, crit_c: c });
       setMsg({ ok: true, text: "Saved. Applies to every device straight away." });
       onSaved();
     } catch (e) {
@@ -857,33 +777,50 @@ function TemperatureSettings({ value, onSaved }: { value: Settings["temperature"
     <div className="space-y-4 p-5">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Warning at (°C)" hint="The hottest sensor on a device reaching this raises a warning in Needs attention and the alerts bell.">
-          <input className={`${inputClass} max-w-[8rem]`} type="number" min={30} max={149} value={warn} onChange={(e) => setWarn(Number(e.target.value))} />
+          <NumberInput min={30} max={149} value={warn} onCommit={(v) => save(v, crit)} />
         </Field>
         <Field label="Critical at (°C)" hint="Raises a critical alert. A Raspberry Pi starts throttling near 80°C and shuts down near 85°C.">
-          <input className={`${inputClass} max-w-[8rem]`} type="number" min={31} max={150} value={crit} onChange={(e) => setCrit(Number(e.target.value))} />
+          <NumberInput min={31} max={150} value={crit} onCommit={(v) => save(warn, v)} />
         </Field>
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save}>Save</Button>
-        {msg && (msg.ok ? <span className="text-sm text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote>)}
-      </div>
+      <SaveNote msg={msg} />
     </div>
   );
 }
 
+/** Says that changes save by themselves, then whether the last one did. */
+function SaveNote({ msg }: { msg: { ok: boolean; text: string } | null }) {
+  return <div role="status">{!msg ? <p className="text-sm text-neutral-500">Changes save as you make them.</p> : msg.ok ? <p className="text-sm text-ok">{msg.text}</p> : <ErrorNote>{msg.text}</ErrorNote>}</div>;
+}
+
+/** A number that is saved when you leave the box or press Enter, so half-typed values never are. */
+function NumberInput({ value, min, max, onCommit, className = "max-w-[8rem]", label }: { value: number; min: number; max?: number; onCommit: (v: number) => void; className?: string; label?: string }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const n = Math.round(Number(text));
+    if (!text.trim() || !Number.isFinite(n)) return setText(String(value));
+    const ok = Math.max(min, Math.min(max ?? Infinity, n));
+    setText(String(ok));
+    if (ok !== value) onCommit(ok);
+  };
+  return <input className={`${inputClass} ${className}`} aria-label={label} type="number" inputMode="numeric" min={min} max={max} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()} />;
+}
+
 function SecuritySettings({ value, onSaved }: { value: Settings["security"]; onSaved: () => void }) {
-  const [hours, setHours] = useState(value.session_hours);
-  const [minLen, setMinLen] = useState(value.min_password);
-  const [force, setForce] = useState(value.force_https);
-  const [agentsHTTPS, setAgentsHTTPS] = useState(value.require_https_agents);
+  const [v, setV] = useState(value);
+  const { session_hours: hours, min_password: minLen, force_https: force, require_https_agents: agentsHTTPS } = v;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const save = async () => {
+  const save = async (patch: Partial<typeof v>) => {
+    const next = { ...v, ...patch };
+    setV(next);
     setMsg(null);
     try {
-      await api.setSecurity({ session_hours: hours, min_password: minLen, force_https: force, require_https_agents: agentsHTTPS });
+      await api.setSecurity({ session_hours: next.session_hours, min_password: next.min_password, force_https: next.force_https, require_https_agents: next.require_https_agents });
       setMsg({ ok: true, text: "Saved. New sign-ins use these settings." });
       onSaved();
     } catch (e) {
+      setV(value);
       setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
     }
   };
@@ -891,17 +828,21 @@ function SecuritySettings({ value, onSaved }: { value: Settings["security"]; onS
   return (
     <div className="space-y-4 p-5">
       <Field label="Session lifetime" hint="People must sign in again after this long. Existing sessions keep their old expiry.">
-        <select className={`${inputClass} max-w-xs`} value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+        <select className={`${inputClass} max-w-xs`} value={hours} onChange={(e) => save({ session_hours: Number(e.target.value) })}>
           {options.map(([h, l]) => (
             <option key={h} value={h}>{l}</option>
           ))}
         </select>
       </Field>
       <Field label="Minimum password length" hint="Applies to new and changed passwords.">
-        <input className={`${inputClass} max-w-[8rem]`} type="number" min={8} max={64} value={minLen} onChange={(e) => setMinLen(Number(e.target.value))} />
+        <NumberInput min={8} max={64} value={minLen} onCommit={(min_password) => save({ min_password })} />
       </Field>
       <label className="flex cursor-pointer items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-1" checked={force} onChange={(e) => setForce(e.target.checked)} />
+        <input type="checkbox" className="mt-1" checked={force} onChange={async (e) => {
+          const on = e.target.checked;
+          if (on && !(await confirmDialog({ title: "Send everyone to HTTPS?", message: location.protocol === "https:" ? "People on the plain HTTP address are sent to the HTTPS one from now on. You are on HTTPS now, so it works from here." : "You are on plain HTTP now. If the HTTPS address doesn't work, nobody can open this dashboard until the setting is changed on the server itself. Open the dashboard over HTTPS first to be sure.", confirmLabel: "Turn it on", danger: true }))) return;
+          save({ force_https: on });
+        }} />
         <span>
           <span className="font-medium">Redirect HTTP to HTTPS</span>
           <br />
@@ -909,17 +850,18 @@ function SecuritySettings({ value, onSaved }: { value: Settings["security"]; onS
         </span>
       </label>
       <label className="flex cursor-pointer items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-1" checked={agentsHTTPS} onChange={(e) => setAgentsHTTPS(e.target.checked)} />
+        <input type="checkbox" className="mt-1" checked={agentsHTTPS} onChange={async (e) => {
+          const on = e.target.checked;
+          if (on && !(await confirmDialog({ title: "Refuse devices on plain HTTP?", message: "A device that isn't connected over HTTPS can't report or deploy until its install command is run again.", confirmLabel: "Turn it on", danger: true }))) return;
+          save({ require_https_agents: on });
+        }} />
         <span>
           <span className="font-medium">Require HTTPS for agents</span>
           <br />
           <span className="text-neutral-500">The server refuses agents that connect over plain HTTP. Every online device must already be connected over HTTPS, otherwise saving lists the ones that would be cut off. To switch a device over, open the dashboard on HTTPS and re-run the install command there.</span>
         </span>
       </label>
-      <div className="flex items-center gap-3">
-        <Button onClick={save}>Save</Button>
-        {msg && (msg.ok ? <span className="text-sm text-ok">{msg.text}</span> : <ErrorNote>{msg.text}</ErrorNote>)}
-      </div>
+      <SaveNote msg={msg} />
     </div>
   );
 }

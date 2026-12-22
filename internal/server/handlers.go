@@ -361,6 +361,7 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 			s.backupCommandFailed(r, c, res)
 			s.event(r.Context(), d.ID, "error", "backup.failed", fmt.Sprintf("Backup of %s failed: %s", containerName(d, c.Target), res.Error))
 		}
+		s.restoreCommandFinished(r.Context(), d, c)
 	case api.ActionAgentUpdate:
 		if res.OK {
 			s.event(r.Context(), d.ID, "info", "agent.update", fmt.Sprintf("Agent on %s: %s", d.Name, res.Output))
@@ -437,6 +438,7 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 			lvl, msg = "error", "restore failed: "+res.Error
 		}
 		s.event(r.Context(), d.ID, lvl, "backup.restore", fmt.Sprintf("%s %s", containerName(d, c.Target), msg))
+		s.restoreCommandFinished(r.Context(), d, c)
 	default:
 		verb := strings.TrimPrefix(c.Action, "container.")
 		if res.OK {
@@ -510,7 +512,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	o.Cloudflare = s.cfOverview(r.Context())
-	if o.RecentEvents, err = s.store.ListEvents(r.Context(), "", 10); err != nil {
+	if o.RecentEvents, err = s.store.ListEvents(r.Context(), "", 30); err != nil {
 		s.internal(w, err)
 		return
 	}

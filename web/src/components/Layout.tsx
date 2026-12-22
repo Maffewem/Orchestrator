@@ -7,6 +7,7 @@ import { useMe } from "./auth";
 import TerminalWindowHost from "./TerminalWindow";
 import { getTheme, setTheme, type ThemeChoice } from "../theme";
 import { useAIWorkspaceEnabled } from "../pages/aiworkspace/Setting";
+import { groupFor, groupLink, settingsGroups } from "../settingsIndex";
 
 export type Crumb = { label: string; to?: string };
 
@@ -27,25 +28,6 @@ export function useCrumbs(crumbs: Crumb[]) {
 type NavItem = { to: string; label: string; icon: typeof Server; end?: boolean; admin?: boolean; ai?: boolean };
 
 // Grouped from most-used to least-used: what is running, where it runs, then administration.
-export const settingsSections = [
-  ["appearance", "Appearance"],
-  ["security", "Sign-in security"],
-  ["https", "Dashboard HTTPS"],
-  ["sso", "Single sign-on"],
-  ["github", "GitHub"],
-  ["cloudflare", "Cloudflare"],
-  ["ssl", "SSL"],
-  ["domains", "Domains"],
-  ["backups", "Backup password"],
-  ["images", "Image retention"],
-  ["graphs", "Graph history"],
-  ["serverbackup", "Server backup"],
-  ["mainserver", "Server migration"],
-  ["join", "Join tokens"],
-  ["agents", "Server connectivity"],
-  ["aiworkspace", "AI workspaces (Beta)"],
-] as const;
-
 const navGroups: { title?: string; items: NavItem[] }[] = [
   { items: [{ to: "/", label: "Overview", icon: LayoutDashboard, end: true }] },
   {
@@ -217,16 +199,16 @@ export default function Layout({ onLogout }: { onLogout: () => void }) {
               </NavLink>
               {!compact && to === "/settings" && loc.pathname === "/settings" && (
                 <div key="settings-sections" className="mb-1 ml-5 mt-0.5 space-y-px border-l border-neutral-200 pl-2">
-                  {settingsSections.map(([id, name]) => (
+                  {settingsGroups.map((g) => (
                     <Link
-                      key={id}
-                      to={`/settings#${id}`}
+                      key={g.id}
+                      to={groupLink(g)}
                       className={cx(
                         "block rounded-md px-2.5 py-1.5 text-[13px]",
-                        loc.hash === `#${id}` ? "bg-neutral-200/70 font-medium text-neutral-900" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
+                        groupFor(loc.hash) === g ? "bg-neutral-200/70 font-medium text-neutral-900" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
                       )}
                     >
-                      {name}
+                      {g.name}
                     </Link>
                   ))}
                 </div>

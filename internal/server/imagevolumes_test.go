@@ -49,7 +49,7 @@ func TestDeclaredVolumes(t *testing.T) {
 		case "/v2/app/manifests/" + child:
 			w.Write([]byte(`{"config":{"digest":"` + config + `"}}`))
 		case "/v2/app/blobs/" + config:
-			w.Write([]byte(`{"config":{"Volumes":{"/data/":{},"/config":{},"/":{},"/a:b":{}}}}`))
+			w.Write([]byte(`{"config":{"Volumes":{"/data/":{},"/config":{},"/":{},"/a:b":{}},"ExposedPorts":{"8080/tcp":{},"53/udp":{},"80/tcp":{}}}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -57,11 +57,11 @@ func TestDeclaredVolumes(t *testing.T) {
 	defer reg.Close()
 	host := strings.TrimPrefix(reg.URL, "https://")
 
-	got, err := declaredVolumes(context.Background(), reg.Client(), host+"/app:1")
-	if err != nil || !slices.Equal(got, []string{"/config", "/data"}) {
-		t.Fatalf("got %v, %v", got, err)
+	got, ports, err := declaredVolumes(context.Background(), reg.Client(), host+"/app:1")
+	if err != nil || !slices.Equal(got, []string{"/config", "/data"}) || !slices.Equal(ports, []int{80, 8080}) {
+		t.Fatalf("got %v, %v, %v", got, ports, err)
 	}
-	if _, err := declaredVolumes(context.Background(), reg.Client(), host+"/missing:1"); err == nil {
+	if _, _, err := declaredVolumes(context.Background(), reg.Client(), host+"/missing:1"); err == nil {
 		t.Fatal("expected an error for a missing image")
 	}
 }

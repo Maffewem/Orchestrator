@@ -7,6 +7,7 @@ import { Badge, Button, Card, Empty, ErrorNote, Loading, PageHeader, Table, Td }
 import { ago, bytes, usePoll } from "../lib";
 import { confirmDialog } from "../components/dialogs";
 import { useCan } from "../components/auth";
+import RestoreDialog, { RestoreRuns } from "../components/Restore";
 import { Pager, usePaged } from "../components/Pager";
 
 /** Says in words which device and folder the backup folder really is. */
@@ -40,23 +41,21 @@ export default function BackupsPage() {
   const isAdmin = useCan("admin");
   const storage = usePoll(() => (isAdmin ? api.backupStorage() : Promise.resolve(null)), 60000, [isAdmin]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<Backup | null>(null);
+  const [started, setStarted] = useState(0);
+  const same = (b: Backup) => (data ?? []).filter((x) => x.device_id === b.device_id && x.container_name === b.container_name && x.status === "complete").sort((x, y) => y.created_at.localeCompare(x.created_at));
 
-  const act = async (b: Backup, kind: "download" | "restore" | "delete") => {
-    if (kind === "restore" && !(await confirmDialog({ title: `Restore ${b.container_name}?`, message: "Files in the backup overwrite the current data, and the container restarts.", confirmLabel: "Restore", danger: true }))) return;
+  const act = async (b: Backup, kind: "download" | "delete") => {
     if (kind === "delete" && !(await confirmDialog({ title: "Delete this backup?", confirmLabel: "Delete", danger: true }))) return;
     setBusy(b.id + kind);
     setMsg(null);
     try {
       if (kind === "download") await api.downloadBackup(b);
-      else if (kind === "delete") await api.deleteBackup(b.id);
-      else {
-        await api.restoreBackup(b.id);
-        setMsg({ ok: true, text: `Restore of ${b.container_name} queued. Progress shows on the Activity page.` });
-      }
+      else await api.deleteBackup(b.id);
       reload();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -82,7 +81,9 @@ export default function BackupsPage() {
           </span>
         </p>
       )}
-      {msg && (msg.ok ? <p className="mb-4 rounded-lg bg-blue-50 px-4 py-2 text-sm">{msg.text}</p> : <ErrorNote>{msg.text}</ErrorNote>)}
+      {msg && <ErrorNote>{msg}</ErrorNote>}
+      <RestoreRuns version={started} />
+      {restoring && <RestoreDialog backups={same(restoring)} initial={restoring.id} onClose={() => setRestoring(null)} onStarted={() => { setStarted((n) => n + 1); reload(); }} />}
       {!data ? (
         <Loading />
       ) : data.length === 0 ? (
@@ -100,6 +101,7 @@ export default function BackupsPage() {
                     {b.encrypted && <Lock className="size-3 text-neutral-500" aria-label="Password-protected" />}
                   </span>
                   <span className="block font-mono text-xs text-neutral-500">{b.image}</span>
+                  {b.source === "before-restore" && <span className="block text-xs text-neutral-500">Copy made before a restore</span>}
                 </Td>
                 <Td>
                   <Link to={`/devices/${b.device_id}`} className="text-primary hover:underline">
@@ -124,7 +126,7 @@ export default function BackupsPage() {
                     {canOperate && b.status === "complete" && (
                       <>
                         <Button size="sm" variant="ghost" title="Download" loading={busy === b.id + "download"} icon={<Download className="size-3.5" />} onClick={() => act(b, "download")} />
-                        <Button size="sm" variant="ghost" title="Restore" loading={busy === b.id + "restore"} icon={<RotateCcw className="size-3.5" />} onClick={() => act(b, "restore")} />
+                        <Button size="sm" variant="ghost" title="Restore" icon={<RotateCcw className="size-3.5" />} onClick={() => setRestoring(b)} />
                       </>
                     )}
                     {canOperate && <Button size="sm" variant="ghost" title="Delete" loading={busy === b.id + "delete"} icon={<Trash2 className="size-3.5" />} onClick={() => act(b, "delete")} />}

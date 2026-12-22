@@ -73,6 +73,7 @@ type Server struct {
 	identity         ed25519.PrivateKey // proves to agents that this is their server; see discover.go
 	netNotes         netNotices         // recent network changes per device; see connectivity.go
 	routes           []routeInfo        // the registered API routes, for the OpenAPI document
+	restores         restoreRuns        // guards safe restores; see saferestore.go
 	dismissed        dismissals         // acknowledged or expected container failures; see containerissues.go
 	store            *store.Store
 	cfg              Config
@@ -403,6 +404,9 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/enrol-tokens", s.handleCreateEnrolToken)
 	admin("DELETE /api/enrol-tokens/{id}", s.handleRevokeEnrolToken)
 	admin("GET /api/image-volumes", s.handleImageVolumes)
+	admin("GET /api/image-search", s.handleImageSearch)
+	admin("GET /api/github/inspect", s.handleInspectRepo)
+	admin("GET /api/restores", s.handleListRestores)
 	admin("GET /api/images", s.handleListImages)
 	admin("POST /api/images", s.handleUploadImage)
 	admin("DELETE /api/images/{id}", s.handleDeleteImage)
@@ -424,6 +428,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/github/repos", s.handleListGitHubRepos)
 	admin("GET /api/projects/{id}/domains", s.handleGetDomains)
 	admin("PUT /api/projects/{id}/domains/urls", s.handleSetURLs)
+	admin("POST /api/projects/{id}/domains/check", s.handleCheckDomain)
 	admin("POST /api/projects/{id}/domains", s.handleAddDomain)
 	admin("DELETE /api/projects/{id}/domains/{did}", s.handleDeleteDomain)
 	admin("PATCH /api/projects/{id}/domains/{did}", s.handleSetDomainAccess)

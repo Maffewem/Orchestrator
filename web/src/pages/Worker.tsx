@@ -3,6 +3,8 @@ import { Link, Route, Routes, useParams } from "react-router";
 import { Archive, Download, FileText, GitBranch, RefreshCw, RotateCcw, SquareTerminal, Trash2 } from "lucide-react";
 import { api, type Backup, type BackupPolicy, type Deployment, type FleetContainer } from "../api";
 import { useCrumbs } from "../components/Layout";
+import RestoreDialog, { RestoreRuns } from "../components/Restore";
+import { whyStopped } from "../workerState";
 import DomainsPanel from "../components/Domains";
 import PowerControls from "../components/PowerControls";
 import { LiveLogs, Shell } from "../components/Streams";
@@ -44,7 +46,7 @@ export default function WorkerPage() {
         }
         description={
           <>
-            on <Link to={`/devices/${w.device_id}`} className="text-primary hover:underline">{w.device_name}</Link> · {w.status}
+            on <Link to={`/devices/${w.device_id}`} className="text-primary hover:underline">{w.device_name}</Link> · {whyStopped(w)?.text ?? w.status}
           </>
         }
         actions={<WorkerActions w={w} onDone={fleet.reload} />}
@@ -69,7 +71,7 @@ export default function WorkerPage() {
           path="domains"
           element={
             w.project_id ? (
-              <DomainsPanel projectId={w.project_id} />
+              <DomainsPanel projectId={w.project_id} name={w.name} />
             ) : (
               <Card>
                 <Empty icon={<GitBranch className="size-8" />} title="Not deployed by Orchestrator">
@@ -120,7 +122,7 @@ function WorkerActions({ w, onDone }: { w: FleetContainer; onDone: () => void })
       )}
       {view === "logs" && <LiveLogs deviceId={w.device_id} container={w.id} name={w.name} onClose={() => setView(null)} />}
       {view === "shell" && <Shell deviceId={w.device_id} container={w.id} name={w.name} onClose={() => setView(null)} />}
-      <PowerControls deviceId={w.device_id} containerId={w.id} state={w.state} onDone={onDone} onError={setError} />
+      <PowerControls deviceId={w.device_id} containerId={w.id} name={w.name} image={w.image} state={w.state} onDone={onDone} onError={setError} />
     </>
   );
 }
@@ -163,7 +165,7 @@ function Deployments({ w }: { w: FleetContainer }) {
             </div>
             <div>
               <dt className="text-neutral-500">Status</dt>
-              <dd className="mt-1 text-base">{w.state === "running" ? <span className="text-ok">Running</span> : <span className="text-bad">{w.status}</span>}</dd>
+              <dd className="mt-1 text-base">{w.state === "running" ? <span className="text-ok">Running</span> : <span className={whyStopped(w)?.bad ? "text-bad" : undefined}>{whyStopped(w)?.text ?? w.status}</span>}</dd>
               <p className="text-xs text-neutral-500">{w.state === "running" ? w.status : ""}</p>
             </div>
             <div>
@@ -210,6 +212,8 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
   const policy = usePoll(() => api.backupPolicy(w.device_id, w.name), 0, [w.device_id, w.name]);
   const backups = usePoll(() => api.backups().then((all) => all.filter((b) => b.device_id === w.device_id && b.container_name === w.name)), 3000, [w.device_id, w.name]);
   const pagedBackups = usePaged(backups.data ?? [], "worker-backups", 10);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [started, setStarted] = useState(0);
   const [p, setP] = useState<BackupPolicy | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -238,15 +242,13 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
       fail(e);
     }
   };
-  const act = async (b: Backup, kind: "download" | "restore" | "delete") => {
-    if (kind === "restore" && !(await confirmDialog({ title: `Restore ${b.container_name}?`, message: "Files in the backup overwrite the current data, and the container restarts.", confirmLabel: "Restore", danger: true }))) return;
+  const act = async (b: Backup, kind: "download" | "delete") => {
     if (kind === "delete" && !(await confirmDialog({ title: "Delete this backup?", confirmLabel: "Delete", danger: true }))) return;
     setBusy(b.id + kind);
     setError(null);
     try {
       if (kind === "download") await api.downloadBackup(b);
-      else if (kind === "delete") await api.deleteBackup(b.id);
-      else await api.restoreBackup(b.id);
+      else await api.deleteBackup(b.id);
       backups.reload();
     } catch (e) {
       fail(e);
@@ -255,8 +257,11 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
     }
   };
 
+  const usable = (backups.data ?? []).filter((b) => b.status === "complete").sort((a, b) => b.created_at.localeCompare(a.created_at));
   return (
     <div className="space-y-4">
+      <RestoreRuns deviceId={w.device_id} container={w.name} version={started} />
+      {restoring && usable.length > 0 && <RestoreDialog backups={usable} initial={restoring} onClose={() => setRestoring(null)} onStarted={() => { setStarted((n) => n + 1); backups.reload(); }} />}
       {deviceLoaded && !canBackup && (
         <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm">
           The agent on {w.device_name} is older than this server and can't back up workers. Update it from the <Link to="/updates" className="font-medium underline">Updates page</Link>, or if it's too old for that, re-run the install command from Devices &gt; Add device on that device.
@@ -348,7 +353,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
         )}
       </Card>
       <Card>
-        <CardHeader title="Backups of this worker" />
+        <CardHeader title="Backups of this worker" action={isAdmin && usable.length > 0 && <Button size="sm" icon={<RotateCcw className="size-3.5" />} onClick={() => setRestoring(usable[0].id)}>Restore</Button>} />
         {!backups.data ? (
           <Loading />
         ) : backups.data.length === 0 ? (
@@ -358,7 +363,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
             {pagedBackups.items.map((b) => (
               <tr key={b.id} className="hover:bg-neutral-50">
                 <Td className="whitespace-nowrap">{ago(b.created_at)}</Td>
-                <Td><Badge>{b.source === "scheduled" ? "Scheduled" : "Manual"}</Badge></Td>
+                <Td><Badge>{b.source === "scheduled" ? "Scheduled" : b.source === "before-restore" ? "Before a restore" : "Manual"}</Badge></Td>
                 <Td>
                   <Badge tone={{ pending: "info", complete: "ok", failed: "bad" }[b.status] as "info" | "ok" | "bad"}>{b.status === "pending" ? "In progress" : b.status === "complete" ? "Complete" : "Failed"}</Badge>
                   {b.error && <span className="mt-1 block max-w-64 text-xs text-bad">{b.error}</span>}
@@ -369,7 +374,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
                     {isAdmin && b.status === "complete" && (
                       <>
                         <Button size="sm" variant="ghost" title="Download" loading={busy === b.id + "download"} icon={<Download className="size-3.5" />} onClick={() => act(b, "download")} />
-                        <Button size="sm" variant="ghost" title="Restore" loading={busy === b.id + "restore"} icon={<RotateCcw className="size-3.5" />} onClick={() => act(b, "restore")} />
+                        <Button size="sm" variant="ghost" title="Restore" icon={<RotateCcw className="size-3.5" />} onClick={() => setRestoring(b.id)} />
                       </>
                     )}
                     {isAdmin && <Button size="sm" variant="ghost" title="Delete" loading={busy === b.id + "delete"} icon={<Trash2 className="size-3.5" />} onClick={() => act(b, "delete")} />}

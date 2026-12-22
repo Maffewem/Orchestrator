@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Archive, Check, Globe, Rocket, Server, Users as UsersIcon, X } from "lucide-react";
+import { Archive, Check, Github, Globe, Rocket, Server, Users as UsersIcon, X } from "lucide-react";
 import { AddDeviceModal } from "./Devices";
 import { api } from "../api";
 import { useCrumbs } from "../components/Layout";
@@ -19,14 +19,68 @@ export function useSetupProgress() {
   const backups = usePoll(api.serverBackups, 15000);
   const users = usePoll(api.users, 15000);
   const loaded = !!(devices.data && projects.data);
+  // Admin-only calls stay empty for other roles, which only see the first two steps anyway.
+  const checked = loaded && !!(settings.data && backups.data && users.data);
   const steps = [
     { id: "device", done: (devices.data?.length ?? 0) > 0 },
     { id: "project", done: (projects.data?.length ?? 0) > 0 },
+    { id: "github", done: !!settings.data?.github.connected },
     { id: "domain", done: !!settings.data?.base_domain },
     { id: "backup", done: !!backups.data && backups.data.policy.mode !== "off" },
     { id: "users", done: (users.data?.length ?? 0) > 1 },
   ];
-  return { loaded, steps, deviceCount: devices.data?.length ?? 0, doneCount: steps.filter((s) => s.done).length };
+  return { loaded, checked, steps, deviceCount: devices.data?.length ?? 0, doneCount: steps.filter((s) => s.done).length };
+}
+
+type Step = { id: string; icon: typeof Server; title: string; /** One line for the short list in Settings. */ short: string; body: string; to: string; label: string; optional?: boolean; adminOnly?: boolean };
+
+/** Everything worth setting up once. The setup guide and the list in Settings both come from here. */
+const STEPS: Step[] = [
+  { id: "device", icon: Server, title: "Add your first device", short: "Nothing can run until there is one.", body: "A device is any Raspberry Pi or VM that will run your workers. The wizard gives you one command to paste on it; the agent connects back to this dashboard.", to: "/devices", label: "Add a device" },
+  { id: "project", icon: Rocket, title: "Create a project", short: "Run an app or your own code.", body: "Deploy from a GitHub repository, a Docker image or a compose file. The guide takes you through ports, settings and the folders to keep.", to: "/projects/new", label: "Create a project" },
+  { id: "backup", icon: Archive, title: "Protect the server with backups", short: "If its disk fails, your projects and settings go with it.", body: "Schedule backups of this server's data and send a copy somewhere else, such as another device or S3.", to: "/settings#serverbackup", label: "Set up backups", adminOnly: true },
+  { id: "github", icon: Github, title: "Connect GitHub", short: "Deploy private repositories and pick them from a list.", body: "A read-only key lets Orchestrator list your repositories and deploy private ones. Public ones work without it.", to: "/settings#github", label: "Connect GitHub", optional: true, adminOnly: true },
+  { id: "domain", icon: Globe, title: "Give workers web addresses", short: "Each one gets name.yourdomain instead of a number.", body: "Set a base domain so each project gets name.yourdomain, or skip this and use device IP and port.", to: "/settings#domains", label: "Set your domain", optional: true, adminOnly: true },
+  { id: "users", icon: UsersIcon, title: "Invite your team", short: "Everyone signs in with their own account.", body: "Add viewers, operators or admins. Everyone else signs in with their own account.", to: "/users", label: "Manage users", optional: true, adminOnly: true },
+];
+
+const SKIP_KEY = "orch.setup.skipped";
+const skippedSteps = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(SKIP_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+};
+
+/** The setup steps still open, for the top of Settings. */
+export function WorthDoing() {
+  const p = useSetupProgress();
+  const [skipped, setSkipped] = useState(skippedSteps);
+  if (!p.checked) return null;
+  const open = STEPS.filter((s) => !p.steps.find((x) => x.id === s.id)!.done && !skipped.includes(s.id));
+  if (!open.length) return null;
+  const skip = (id: string) => {
+    const next = [...skipped, id];
+    localStorage.setItem(SKIP_KEY, JSON.stringify(next));
+    setSkipped(next);
+  };
+  return (
+    <Card className="mb-6">
+      <h2 className="px-5 pt-4 text-sm font-semibold">Worth doing</h2>
+      <ul className="divide-y divide-neutral-200">
+        {open.slice(0, 3).map((s) => (
+          <li key={s.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
+            <span className="flex min-w-0 flex-1 gap-3"><s.icon className="mt-0.5 size-4 shrink-0 text-neutral-500" /><span><span className="block text-sm font-medium">{s.title}</span><span className="block text-sm text-neutral-500">{s.short}</span></span></span>
+            <span className="flex gap-2 pl-7 sm:pl-0">
+              <Link to={s.to} className="inline-flex h-11 items-center rounded-lg border border-neutral-300 bg-white px-3.5 text-sm font-medium hover:bg-neutral-100 sm:h-9">{s.label}</Link>
+              <Button variant="ghost" onClick={() => skip(s.id)}>Not for me</Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }
 
 export default function SetupPage() {
@@ -36,46 +90,11 @@ export default function SetupPage() {
   const [adding, setAdding] = useState(false);
   if (!p.loaded) return <Loading />;
   const done = (id: string) => p.steps.find((s) => s.id === id)!.done;
-  const cards = [
-    {
-      id: "device",
-      icon: Server,
-      title: "Add your first device",
-      body: "A device is any Raspberry Pi or VM that will run your workers. The wizard gives you one command to paste on it; the agent connects back to this dashboard.",
-      action: <Button variant="primary" onClick={() => setAdding(true)}>Add a device</Button>,
-    },
-    {
-      id: "project",
-      icon: Rocket,
-      title: "Create a project",
-      body: "Deploy from a GitHub repository, a Docker image or a compose file. Each push builds on your device with a step-by-step timeline and logs. Use the volume step to keep data between deploys.",
-      action: <Link to="/projects/new"><Button variant="primary" disabled={!done("device")}>Create a project</Button></Link>,
-      hint: done("device") ? undefined : "Add a device first.",
-    },
-    {
-      id: "domain",
-      icon: Globe,
-      title: "Give workers web addresses",
-      body: "Set a base domain so each project gets name.yourdomain, or skip this and use device IP and port. Optional.",
-      action: <Link to="/settings#domains"><Button>Open domain settings</Button></Link>,
-      optional: true,
-    },
-    {
-      id: "backup",
-      icon: Archive,
-      title: "Protect the server with backups",
-      body: "Schedule backups of this server's data and send a copy somewhere else, such as another device or S3.",
-      action: <Link to="/settings#serverbackup"><Button>Set up backups</Button></Link>,
-    },
-    {
-      id: "users",
-      icon: UsersIcon,
-      title: "Invite your team",
-      body: "Add viewers, operators or admins. Everyone else signs in with their own account.",
-      action: <Link to="/users"><Button>Manage users</Button></Link>,
-      optional: true,
-    },
-  ].filter((c) => isAdmin || c.id === "project" || c.id === "device");
+  const cards = STEPS.filter((c) => isAdmin || !c.adminOnly).map((c) => ({
+    ...c,
+    hint: c.id === "project" && !done("device") ? "Add a device first." : undefined,
+    action: c.id === "device" ? <Button variant="primary" onClick={() => setAdding(true)}>{c.label}</Button> : c.id === "project" && !done("device") ? <Button variant="primary" disabled>{c.label}</Button> : <Link to={c.to}><Button variant={c.id === "project" ? "primary" : "secondary"}>{c.label}</Button></Link>,
+  }));
   const next = cards.find((c) => !done(c.id) && !c.optional);
 
   return (

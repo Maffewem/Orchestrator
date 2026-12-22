@@ -277,6 +277,8 @@ export default function ProjectPage() {
             <PowerControls
               deviceId={viewId}
               containerId={worker.id}
+              name={worker.name}
+              image={worker.image}
               state={worker.state}
               onDone={device.reload}
               onError={setError}
@@ -361,7 +363,7 @@ export default function ProjectPage() {
             ) : p.source.type === "compose" ? (
               <TunnelPanel projectId={p.id} />
             ) : (
-              <DomainsPanel projectId={p.id} />
+              <DomainsPanel projectId={p.id} name={p.name} />
             )
           }
         />

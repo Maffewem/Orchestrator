@@ -1,13 +1,17 @@
 import { Link } from "react-router";
 import { Boxes, Rocket, Server } from "lucide-react";
-import { api } from "../api";
+import { useState } from "react";
+import { api, type Device, type Event } from "../api";
 import { Section, useCrumbs } from "../components/Layout";
 import { Card, Empty, HealthBadge, Loading, Meter, PageHeader, StatusDot } from "../components/ui";
 import { DeploymentRow } from "./Projects";
 import { EventList } from "./Activity";
 import { pct, usePoll } from "../lib";
+import { useTechnical } from "../technical";
 import { cx } from "../lib";
 import { SetupBanner } from "./Setup";
+import Attention from "../components/Attention";
+import { isNotable } from "../attention";
 
 function Stat({ label, value, sub, tone }: { label: string; value: number | string; sub?: string; tone?: "ok" | "warn" | "bad" }) {
   return (
@@ -37,6 +41,8 @@ export default function OverviewPage() {
       <PageHeader title="Overview" description="Health of all your devices, containers and deployments." />
 
       <SetupBanner />
+
+      {devices.data.length > 0 && projects.data && <Attention devices={devices.data} projects={projects.data} onChanged={() => { devices.reload(); projects.reload(); }} />}
 
       {inMaint.length > 0 && (
         <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -136,11 +142,26 @@ export default function OverviewPage() {
         <div className="min-w-0 lg:col-span-2">
           <Section title="Activity" action={<Link to="/activity" className="text-sm text-primary hover:underline">View all</Link>}>
             <Card>
-              <EventList events={typeof matchMedia === "function" && matchMedia("(max-width: 639px)").matches ? o.recent_events.slice(0, 4) : o.recent_events} devices={devices.data} compact />
+              <RecentEvents events={o.recent_events} devices={devices.data} />
             </Card>
           </Section>
         </div>
       </div>
+    </>
+  );
+}
+
+/** What matters first; routine events are one tap away, and the Activity page always has everything. */
+function RecentEvents({ events, devices }: { events: Event[]; devices: Device[] }) {
+  const technical = useTechnical();
+  const [pick, setPick] = useState<boolean | null>(null);
+  const all = pick ?? technical;
+  const notable = events.filter(isNotable);
+  const routine = events.length - notable.length;
+  return (
+    <>
+      {all || notable.length > 0 ? <EventList events={(all ? events : notable).slice(0, 10)} devices={devices} compact /> : <p className="px-5 py-4 text-sm text-neutral-500">{routine ? "Only routine events lately." : "No activity yet."}</p>}
+      {routine > 0 && <button type="button" aria-expanded={all} onClick={() => setPick(!all)} className="min-h-11 w-full border-t border-neutral-100 px-5 text-left text-sm font-medium text-neutral-600 hover:bg-neutral-50">{all ? "Hide routine events" : `Show ${routine} routine ${routine === 1 ? "event" : "events"}`}</button>}
     </>
   );
 }

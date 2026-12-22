@@ -17,8 +17,9 @@ export default function GitHubConnect({ s, onChanged, secretBlock }: { s: Settin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<string | null>(null);
+  const [saves, setSaves] = useState(0);
   const [hooks, setHooks] = useState(false);
-  const repos = usePoll(() => (connected ? api.githubRepos().then((list) => ({ list, error: "" }), (e) => ({ list: [], error: e instanceof Error ? e.message : String(e) })) : Promise.resolve(null)), 0, [connected, login]);
+  const repos = usePoll(() => (connected ? api.githubRepos().then((list) => ({ list, error: "" }), (e) => ({ list: [], error: e instanceof Error ? e.message : String(e) })) : Promise.resolve(null)), 0, [connected, saves]);
   const webhook = `${window.location.origin}${s.github.webhook_path}`;
 
   const save = async (value: string) => {
@@ -28,6 +29,7 @@ export default function GitHubConnect({ s, onChanged, secretBlock }: { s: Settin
       const r = await api.setGitHubToken(value);
       setLogin(r.login ?? null);
       setToken("");
+      setSaves((n) => n + 1);
       setStep(value ? 2 : null);
       onChanged();
     } catch (e) {

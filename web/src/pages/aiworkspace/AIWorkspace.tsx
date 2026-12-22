@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Check, SquareTerminal, Trash2 } from "lucide-react";
 import { useCrumbs } from "../../components/Layout";
 import EnvEditor from "../../components/EnvEditor";
+import { envText, normalizeEnv } from "../../env";
 import { Shell } from "../../components/Streams";
 import { openWorkspaceTerminal } from "../../components/TerminalWindow";
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Field, Loading, PageHeader, SecretInput, Table, Td, Toggle, inputClass } from "../../components/ui";
@@ -307,13 +308,13 @@ function WorkspaceEnv({ w }: { w: Workspace }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    aiApi.getEnv(w.id).then((r) => { const t = r.env.join("\n"); setEnv(t); setSaved(t); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    aiApi.getEnv(w.id).then((r) => { const t = envText(r.env); setEnv(t); setSaved(t); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [w.id]);
   const save = async () => {
     if (env === null) return;
     if (!(await confirmDialog({ title: "Save and restart the workspace?", message: "The variables are set for the terminal where Claude runs. The workspace restarts to apply them; its files and Claude's conversation are kept.", confirmLabel: "Save and restart" }))) return;
     setBusy(true); setError(null);
-    try { const r = await aiApi.setEnv(w.id, env.split("\n")); const t = r.env.join("\n"); setEnv(t); setSaved(t); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { const r = await aiApi.setEnv(w.id, normalizeEnv(env)); const t = envText(r.env); setEnv(t); setSaved(t); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   return (
     <Card>

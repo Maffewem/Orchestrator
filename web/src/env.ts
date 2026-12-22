@@ -11,7 +11,9 @@ function parseLine(raw: string): EnvRow | null {
   let value = line.slice(eq + 1).trim();
   const q = value[0];
   if ((q === '"' || q === "'") && value.length > 1) {
-    const end = value.indexOf(q, 1);
+    // An escaped quote doesn't end a double-quoted value.
+    const whole = q === '"' ? /^"((?:\\.|[^"\\])*)"/.exec(value) : null;
+    const end = whole ? whole[0].length - 1 : value.indexOf(q, 1);
     if (end > 0) {
       value = value.slice(1, end);
       if (q === '"') value = value.replace(/\\n/g, "\n").replace(/\\"/g, '"');
@@ -21,6 +23,23 @@ function parseLine(raw: string): EnvRow | null {
     if (hash >= 0) value = value.slice(0, hash).trimEnd();
   }
   return key ? { key, value } : null;
+}
+
+/** A value as .env text, in quotes only when it wouldn't be read back the same without them. */
+function quoteValue(v: string): string {
+  if (!v.includes("\n") && parseLine(`K=${v}`)?.value === v) return v;
+  if (!/['\n]/.test(v)) return `'${v}'`;
+  return `"${v.replace(/\n/g, "\\n").replace(/"/g, '\\"')}"`;
+}
+
+/** Stored lines hold plain values. This is their .env text, so a value such as "a #b" survives editing. */
+export function envText(stored: string[]): string {
+  return stored
+    .map((l) => {
+      const eq = l.indexOf("=");
+      return eq < 0 || l.trimStart().startsWith("#") ? l : `${l.slice(0, eq)}=${quoteValue(l.slice(eq + 1))}`;
+    })
+    .join("\n");
 }
 
 /** Parses .env-style text into variables: comments, blank lines, `export KEY=v` and quoted values. */
@@ -57,7 +76,7 @@ export function serializeDoc(doc: EnvDoc): string[] {
   for (const r of doc.rows) {
     carry = carry.concat(r.before ?? []);
     if (!r.key.trim()) continue;
-    out.push(...carry, `${r.key.trim()}=${r.value}`);
+    out.push(...carry, `${r.key.trim()}=${quoteValue(r.value)}`);
     carry = [];
   }
   return out.concat(carry, doc.tail);
@@ -103,6 +122,12 @@ export function setEnvVar(text: string, key: string, value: string): string {
   if (row) row.value = value;
   else doc.rows.push({ key, value });
   return serializeDoc(doc).join("\n");
+}
+
+/** Removes the variables that still have the given values, so edited ones stay. */
+export function dropEnv(text: string, values: Record<string, string>): string {
+  const doc = parseEnvDoc(text);
+  return serializeDoc({ ...doc, rows: doc.rows.filter((r) => values[r.key] !== r.value) }).join("\n");
 }
 
 /** A random value for a secret nobody has to remember: 32 letters and digits. */

@@ -3,7 +3,7 @@ import { Box, Cloud, Github, Globe, Layers, Package, Server } from "lucide-react
 import { api, type DedicatedIP, type NodeBuild, type PreviewBuild, type Project, type ProjectInput, type Source } from "../api";
 import DedicatedAddress from "../components/DedicatedAddress";
 import EnvEditor from "../components/EnvEditor";
-import { normalizeEnv } from "../env";
+import { envText, normalizeEnv } from "../env";
 import { Button, ChipInput, ErrorNote, Field, Toggle, inputClass } from "../components/ui";
 import { cx, usePoll } from "../lib";
 import { useCan } from "../components/auth";
@@ -78,7 +78,7 @@ export default function ProjectForm({
   const [dedicated, setDedicated] = useState<DedicatedIP | null>(initial?.runtime.dedicated ?? null);
   // Each other copy (replica) has its own address settings, by device id.
   const [copyAddrs, setCopyAddrs] = useState<Record<string, DedicatedIP>>(initial?.runtime.copy_addresses ?? {});
-  const [env, setEnv] = useState((initial?.runtime.env ?? []).join("\n"));
+  const [env, setEnv] = useState(envText(initial?.runtime.env ?? []));
   const [volumes, setVolumes] = useState((initial?.runtime.volumes ?? []).join("\n"));
   // New workers stop restarting after a few failures instead of looping forever; existing ones keep their policy.
   const [restart, setRestart] = useState(initial ? initial.runtime.restart || "unless-stopped" : "on-failure");

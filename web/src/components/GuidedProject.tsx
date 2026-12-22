@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, BadgeCheck, Box, Cloud, Github, Globe, Layers, Loader2, Package, Rocket, Search, Server } from "lucide-react";
 import { api, type Device, type FoundImage, type GitHubRepo, type NodeBuild, type Project, type RepoInspection, type Source } from "../api";
 import { APPS, imageName, searchApps, type AppSetting, type KnownApp } from "../apps";
-import { SECRET_RE, parseEnv, randomSecret, setEnvVar } from "../env";
+import { SECRET_RE, dropEnv, parseEnv, randomSecret, setEnvVar } from "../env";
 import { formatPortRows, parsePortRows, portProblem, portUsers, suggestHostPort, webPortFor, type PortNames, type PortRow } from "../ports";
 import { cx } from "../lib";
 import { Choice, StepBar } from "./Choice";
@@ -14,7 +14,7 @@ import { Button, ErrorNote, Field, SecretInput, WarnNote, inputClass } from "./u
 
 export type SourceType = Source["type"];
 /** What the guide filled in by itself. A value that no longer matches was edited and is left alone. */
-export type Autofill = { ports?: string; volumes?: string; name?: string; repo?: string };
+export type Autofill = { ports?: string; volumes?: string; name?: string; repo?: string; env?: Record<string, string>; /** The image these came from. */ image?: string };
 
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 const validName = (s: string) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(s);
@@ -61,6 +61,9 @@ export default function GuidedProject(p: {
   onAll: () => void;
 }) {
   const { source, set, auto } = p;
+  // Lookups finish later; they must see what is in the form by then, not when they started.
+  const now = useRef(p);
+  now.current = p;
   const isCF = source.type === "cloudflare";
   const isCompose = source.type === "compose";
   const repo = (source.repo ?? "").trim();
@@ -79,7 +82,9 @@ export default function GuidedProject(p: {
   const at = Math.min(p.step, steps.length - 1);
   const step = steps[at].id;
   const top = useRef<HTMLDivElement>(null);
+  const arrived = useRef(0);
   const go = (n: number) => {
+    arrived.current = Date.now();
     p.setStep(n);
     requestAnimationFrame(() => {
       top.current?.scrollIntoView({ block: "start" });
@@ -87,12 +92,17 @@ export default function GuidedProject(p: {
     });
   };
 
-  const used = useMemo(() => portUsers(new Set([p.device]), p.devices ?? [], p.projects ?? [], {}), [p.device, p.devices, p.projects]);
+  const usedPorts = (x: Pick<typeof p, "device" | "devices" | "projects">) => portUsers(new Set([x.device]), x.devices ?? [], x.projects ?? [], {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const used = useMemo(() => usedPorts(p), [p.device, p.devices, p.projects]);
+  const [portsUnfinished, setPortsUnfinished] = useState("");
   const portLines = useMemo(() => lines(p.ports), [p.ports]);
 
   // --- filling things in -------------------------------------------------------------------------
   const fillPorts = (rows: { name: string; host?: number; container: number; proto?: PortRow["proto"] }[]) => {
+    const p = now.current;
     if (p.ports.trim() && p.ports !== auto.current.ports) return;
+    const used = usedPorts(p);
     const out: PortRow[] = [];
     for (const r of rows) {
       const free = r.host && !used.has(`${r.host}/tcp`) && !used.has(`${r.host}/udp`) && !out.some((o) => o.host === String(r.host));
@@ -108,11 +118,13 @@ export default function GuidedProject(p: {
     p.setWebPort(webPortFor(out, web.find((r) => /^web/i.test(r.name)) ?? web[0]));
   };
   const fillVolumes = (v: string[]) => {
+    const p = now.current;
     if (p.volumes.trim() && p.volumes !== auto.current.volumes) return;
     auto.current.volumes = v.join("\n");
     p.setVolumes(auto.current.volumes);
   };
   const fillName = (n: string) => {
+    const p = now.current;
     if (p.name && p.name !== auto.current.name) return p.name;
     const taken = new Set(p.projects?.map((x) => x.name));
     let v = toName(n);
@@ -122,26 +134,59 @@ export default function GuidedProject(p: {
     return v;
   };
 
+  /** Swaps the variables filled in for the previous pick; ones that were edited stay. */
+  const fillEnv = (vars: AppSetting[]) => {
+    const old = auto.current.env ?? {};
+    const next = Object.fromEntries(vars.filter((v) => v.value).map((v) => [v.key, v.value!]));
+    auto.current.env = next;
+    p.setEnv((cur) => {
+      const kept = dropEnv(cur, old);
+      const has = new Set(parseEnv(kept).map((r) => r.key));
+      return Object.entries(next).reduce((t, [k, v]) => (has.has(k) ? t : setEnvVar(t, k, v)), kept);
+    });
+  };
+  const pickType = (t: SourceType) => {
+    if (t === source.type) return;
+    p.pickType(t);
+    // What an app or repository filled in doesn't belong to the next kind of project.
+    fillPorts([]);
+    fillVolumes([]);
+    fillEnv([]);
+    if (p.name === auto.current.name) p.setName("");
+    auto.current = {};
+    defaulted.current = "";
+    setImageNote("");
+  };
+
   const pickApp = (a: KnownApp) => {
     set({ image: a.image });
+    auto.current.image = a.image;
+    setImageNote("");
     const n = fillName(a.id);
     fillPorts(a.ports);
     fillVolumes(a.data.map(([s, path]) => `${n}-${s}:${path}`));
-    p.setEnv((cur) => {
-      const has = new Set(parseEnv(cur).map((r) => r.key));
-      return (a.env ?? []).reduce((t, v) => (v.value !== undefined && !has.has(v.key) ? setEnvVar(t, v.key, v.value) : t), cur);
-    });
+    fillEnv(a.env ?? []);
   };
   const [imageNote, setImageNote] = useState("");
   const pickImage = async (image: string) => {
     const known = APPS.find((a) => imageName(a.image) === imageName(image));
-    if (known) return pickApp(known);
+    // Leaving the box again without a change must not bring back what was removed since.
+    if (auto.current.image === image) return;
+    if (known) {
+      pickApp(known);
+      set({ image });
+      auto.current.image = image;
+      return;
+    }
+    auto.current.image = image;
     set({ image });
+    fillEnv([]);
     const n = fillName(imageName(image).split("/").pop() ?? "app");
     fillPorts([]);
     fillVolumes([]);
     setImageNote("Looking up its ports and folders…");
     const v = await api.imageVolumes(image).catch(() => null);
+    if (auto.current.image !== image || now.current.source.type !== "image") return;
     if (v && !v.error) {
       fillPorts((v.ports ?? []).map((c, i) => ({ name: i === 0 ? "Web page" : "", container: c })));
       fillVolumes(v.volumes.map((path, i) => `${n}-data${i ? i + 1 : ""}:${path}`));
@@ -180,6 +225,7 @@ export default function GuidedProject(p: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usesRepo, repo, branch, dir, source.type]);
   const applyFound = (r: RepoInspection) => {
+    if (now.current.source.repo?.trim() !== repo) return;
     fillName(repo.split("/")[1]);
     if (isCompose && r.compose_file) set({ compose_file: r.compose_file });
     const key = `${repo}@${r.branch}/${dir}`;
@@ -202,10 +248,7 @@ export default function GuidedProject(p: {
   useEffect(() => {
     if (step !== "settings" || source.type === "image" || defaulted.current === repo || !expected.length) return;
     defaulted.current = repo;
-    p.setEnv((cur) => {
-      const has = new Set(parseEnv(cur).map((r) => r.key));
-      return expected.reduce((t, v) => (v.value && !has.has(v.key) ? setEnvVar(t, v.key, v.value) : t), cur);
-    });
+    fillEnv(expected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, expected.length, repo]);
 
@@ -216,7 +259,8 @@ export default function GuidedProject(p: {
   const problem =
     step === "what" ? (source.type === "image" && !source.image?.trim() ? "Pick an app or enter an image name." : "")
     : step === "code" ? (usesRepo ? (!/^[\w.-]+\/[\w.-]+$/.test(repo) ? "Choose a repository." : "") : !source.compose?.trim() ? "Paste your compose file." : "")
-    : step === "where" ? (!validName(p.name.trim()) ? "Use lowercase letters, numbers and dashes for the name." : nameTaken ? `A project called ${p.name.trim()} already exists.` : !isCF && !p.device ? "Add a device first." : "")
+    : step === "where" ? (!validName(p.name.trim()) ? "Use lowercase letters, numbers and dashes for the name." : nameTaken ? `A project called ${p.name.trim()} already exists.` : !isCF && (!dev || dev.host.monitor_only || dev.maintenance) ? (p.devices?.some((d) => !d.host.monitor_only && !d.maintenance) ? "Choose a device." : "Add a device first.") : "")
+    : step === "ports" ? portsUnfinished
     : "";
   const rows = parsePortRows(portLines, p.portNames);
   const portIssues = rows.map((_, i) => portProblem(rows, i, used)).filter((x): x is string => !!x);
@@ -226,6 +270,10 @@ export default function GuidedProject(p: {
     e.preventDefault();
     // Dialogs opened from here, such as the volume wizard, bubble their own submits.
     if (e.target !== e.currentTarget || problem) return;
+    // The second press of a double tap on Continue lands on "Create and deploy".
+    if (Date.now() - arrived.current < 400) return;
+    // Enter can leave the image box before its lookup has started.
+    if (step === "what" && source.type === "image" && source.image) pickImage(source.image);
     if (last) p.onCreate();
     else go(at + 1);
   };
@@ -245,10 +293,10 @@ export default function GuidedProject(p: {
       {step === "what" && (
         <>
           <div role="radiogroup" aria-label="What to run" className="grid gap-2 sm:grid-cols-2">
-            <Choice on={source.type === "github"} onPick={() => p.pickType("github")} icon={<Github className="size-5" />} title="GitHub repository" sub="Your own code. It is built on your device and updated when you push." />
-            <Choice on={source.type === "image"} onPick={() => p.pickType("image")} icon={<Package className="size-5" />} title="Docker image" sub="An app someone has already packaged, such as Pi-hole or Jellyfin." />
-            {(p.isAdmin || isCompose) && <Choice on={isCompose} onPick={() => p.pickType("compose")} icon={<Layers className="size-5" />} title="Docker Compose" sub="Several parts that run together, described in one compose file." />}
-            {(p.isAdmin || isCF) && <Choice on={isCF} onPick={() => p.pickType("cloudflare")} icon={<Cloud className="size-5" />} title="Cloudflare Pages or Workers" sub="Hosted by Cloudflare instead of on your device." />}
+            <Choice on={source.type === "github"} onPick={() => pickType("github")} icon={<Github className="size-5" />} title="GitHub repository" sub="Your own code. It is built on your device and updated when you push." />
+            <Choice on={source.type === "image"} onPick={() => pickType("image")} icon={<Package className="size-5" />} title="Docker image" sub="An app someone has already packaged, such as Pi-hole or Jellyfin." />
+            {(p.isAdmin || isCompose) && <Choice on={isCompose} onPick={() => pickType("compose")} icon={<Layers className="size-5" />} title="Docker Compose" sub="Several parts that run together, described in one compose file." />}
+            {(p.isAdmin || isCF) && <Choice on={isCF} onPick={() => pickType("cloudflare")} icon={<Cloud className="size-5" />} title="Cloudflare Pages or Workers" sub="Hosted by Cloudflare instead of on your device." />}
           </div>
           {source.type === "image" && <AppPicker image={source.image ?? ""} onApp={pickApp} onImage={pickImage} onType={(image) => set({ image })} note={imageNote} app={app} />}
         </>
@@ -354,7 +402,7 @@ export default function GuidedProject(p: {
       {step === "ports" && (
         <>
           <p className="text-sm text-neutral-600">Each port is one way in. The number on the device is what people type after its address; the number in the app is fixed by the app.</p>
-          <PortRows lines={portLines} names={p.portNames} web={p.webPort} used={used} device={dev?.name ?? ""} onChange={(l, n, w) => { p.setPorts(l.join("\n")); p.setPortNames(n); p.setWebPort(w); }} />
+          <PortRows lines={portLines} names={p.portNames} web={p.webPort} used={used} device={dev?.name ?? ""} onProblem={setPortsUnfinished} onChange={(l, n, w) => { p.setPorts(l.join("\n")); p.setPortNames(n); p.setWebPort(w); }} />
           {source.node && !portLines.length && <p className="text-sm text-neutral-500">Left empty, this gets {source.node.static ? "8080 on the device, 80 in the app" : "3000 for both"}.</p>}
         </>
       )}

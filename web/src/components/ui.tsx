@@ -304,6 +304,10 @@ export function rowProps(onActivate: () => void) {
   };
 }
 
+/**
+ * Rendered at the end of the page, not where it is used: inside a form, every plain button in the
+ * dialog would submit that form. React still passes submit events to the parent, so they stop here.
+ */
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -336,8 +340,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       previous?.focus?.();
     };
   }, []);
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/30 p-0 sm:p-10" onMouseDown={onClose}>
+  return createPortal(
+    <div onSubmit={(e) => e.stopPropagation()} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/30 p-0 sm:p-10" onMouseDown={onClose}>
       <div
         ref={panel}
         role="dialog"
@@ -349,13 +353,14 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       >
         <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5">
           <h2 id={titleId} className="min-w-0 break-words font-semibold">{title}</h2>
-          <button onClick={onClose} className="-mr-2 shrink-0 rounded-md p-2.5 text-neutral-500 hover:bg-neutral-100 sm:-mr-1 sm:p-1" aria-label="Close">
+          <button type="button" onClick={onClose} className="-mr-2 shrink-0 rounded-md p-2.5 text-neutral-500 hover:bg-neutral-100 sm:-mr-1 sm:p-1" aria-label="Close">
             <X className="size-4" />
           </button>
         </div>
         <div className="p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

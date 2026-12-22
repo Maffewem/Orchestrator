@@ -1,6 +1,6 @@
 // The text behind "Copy details to ask for help". It may be pasted somewhere public, so it is
 // built from a short list of safe fields, and everything that could hold a secret is scrubbed.
-import { SECRET_RE, parseEnv } from "./env.ts";
+import { SECRET_RE, envText, parseEnv } from "./env.ts";
 
 export type HelpInput = {
   title: string;
@@ -40,7 +40,7 @@ export function scrub(text: string, secrets: string[], hide: string[] = []): str
 }
 
 export function helpDetails(d: HelpInput): string {
-  const env = parseEnv(d.env.join("\n"));
+  const env = parseEnv(envText(d.env));
   // Any value may be sensitive, whatever its name. Very common short ones would only garble the text.
   const plain = /^(true|false|yes|no|on|off|none|null|debug|info|warn|error|production|development|\d{1,5}|0\.0\.0\.0|localhost|[A-Z][a-z]+\/[A-Z][A-Za-z_]+)$/i;
   const secrets = env.filter((r) => SECRET_RE.test(r.key) || !plain.test(r.value)).map((r) => r.value);

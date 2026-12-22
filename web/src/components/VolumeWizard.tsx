@@ -41,7 +41,13 @@ export default function VolumeWizard({ workerName, image, existing, onAdd, onClo
   const isAdmin = useCan("admin");
   const [step, setStep] = useState(0);
   const [kind, setKind] = useState<"named" | "folder">("named");
-  const [name, setName] = useState(() => `${(workerName || "app").toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+/, "") || "app"}-data`);
+  const [name, setName] = useState(() => {
+    const base = `${(workerName || "app").toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+/, "") || "app"}-data`;
+    const used = new Set(existing.map((e) => parseVolume(e).source));
+    let n = base;
+    for (let i = 2; used.has(n); i++) n = `${base}-${i}`;
+    return n;
+  });
   const [folder, setFolder] = useState("");
   const [path, setPath] = useState("/data");
   const [readOnly, setReadOnly] = useState(false);
@@ -89,7 +95,9 @@ export default function VolumeWizard({ workerName, image, existing, onAdd, onClo
           : ""
       : step === 2 && !path.trim().startsWith("/")
         ? "The location inside the container must start with /."
-        : "";
+        : step === 2 && attached.includes(path.trim())
+          ? "Another volume already keeps this folder."
+          : "";
   const line = formatVolume({ source, path: path.trim(), readOnly });
   const steps = ["Type", "Name", "Location", "Review"];
 
@@ -196,16 +204,16 @@ export default function VolumeWizard({ workerName, image, existing, onAdd, onClo
           ) : (
             <p className="text-sm text-amber-800">This folder stays on one device. To move the worker, copy the files yourself or switch to a managed volume.</p>
           )}
-          <p className="text-xs text-neutral-500">The volume is attached when you save the project and redeploy.</p>
+          <p className="text-xs text-neutral-500">The volume is attached when the project is next deployed.</p>
         </div>
       )}
 
       <div className="mt-6 flex justify-between">
-        <Button variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => (step === 0 ? onClose() : setStep(step - 1))}>{step === 0 ? "Cancel" : "Back"}</Button>
+        <Button type="button" variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => (step === 0 ? onClose() : setStep(step - 1))}>{step === 0 ? "Cancel" : "Back"}</Button>
         {step < 3 ? (
-          <Button variant="primary" disabled={!!problem || (step === 1 && !source)} onClick={() => setStep(step + 1)}>Next <ArrowRight className="size-4" /></Button>
+          <Button type="button" variant="primary" disabled={!!problem || (step === 1 && !source)} onClick={() => setStep(step + 1)}>Next <ArrowRight className="size-4" /></Button>
         ) : (
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => { onAdd(line); onClose(); }}>Add volume</Button>
+          <Button type="button" variant="primary" icon={<Plus className="size-4" />} onClick={() => { onAdd(line); onClose(); }}>Add volume</Button>
         )}
       </div>
     </Modal>

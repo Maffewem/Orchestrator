@@ -64,7 +64,7 @@ function UrlLine({ label, host, enabled, row, onToggle, disabled, locked }: { la
         </div>
         <p className="mt-2 flex items-center gap-2 text-sm text-neutral-500">
           <Globe className="size-3.5" />
-          {!enabled ? "Switched off. This URL does not serve the worker." : locked ? "Visitors must sign in with an Orchestrator account." : "Anyone who can reach this device can visit."}
+          {!enabled ? "Switched off. This URL does not serve the worker." : locked ? "Visitors must sign in with an Orchestrator account." : row === "tunnel" ? "Anyone on the internet can visit." : row === "lan" ? "Anyone on your network can visit." : "Anyone who can reach this device can visit."}
         </p>
       </div>
       <Toggle on={enabled} onChange={onToggle} label={`${label} URL`} disabled={disabled} />
@@ -115,14 +115,6 @@ export default function DomainsPanel({ projectId, name = "this worker" }: { proj
           The agent on this device is too old to serve domains. Update it from the <Link to="/updates" className="underline">Updates page</Link>, or re-run the install command on the device.
         </div>
       )}
-      {v.lan_only && (
-        <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-          This device only has private (LAN) addresses, so a DNS A record for it works on your network only, and Cloudflare's proxy is never used for it.{" "}
-          {v.tunnel_ready
-            ? "Switch a URL to the Cloudflare Tunnel below to reach it from outside."
-            : "To reach it from outside, set up a Cloudflare Tunnel under Device > Settings, then route the URL through it."}
-        </div>
-      )}
       {(served || can) && (
         <section>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -135,7 +127,7 @@ export default function DomainsPanel({ projectId, name = "this worker" }: { proj
           <AddressChecks projectId={projectId} v={v} focus={fresh} />
         </section>
       )}
-      {guide && <AddressGuide projectId={projectId} name={name} v={v} onClose={() => setGuide(false)} onDone={(r, host) => { setView(r); setFresh(host); setGuide(false); if (r.warnings?.length) notify(r.warnings.join(" ")); }} />}
+      {guide && <AddressGuide projectId={projectId} name={name} v={v} onClose={() => setGuide(false)} onRefresh={async () => setView(await api.projectDomains(projectId))} onDone={(r, host) => { setView(r); setFresh(host); setGuide(false); if (r.warnings?.length) notify(r.warnings.join(" ")); }} />}
       <Card>
         <CardHeader title="Worker URL" />
         {prod && prev ? (
@@ -147,7 +139,7 @@ export default function DomainsPanel({ projectId, name = "this worker" }: { proj
                 <Toggle on={!!prod.tunnel} onChange={(on) => act(() => api.setProjectUrls(projectId, { production: prod.enabled, preview: prev.enabled, tunnel: on, preview_tunnel: prev.tunnel }))} label="Serve the production URL through the tunnel" disabled={!can} />
               </div>
             )}
-            {prod.enabled && prod.status !== "active" && prod.status !== "lan" && prod.records && (
+            {prod.enabled && prod.status !== "active" && prod.status !== "lan" && !(prod.status === "tunnel" && v.dns === "cloudflare") && prod.records && (
               <div className="space-y-2 bg-neutral-50/60 px-5 py-4">
                 <p className="text-sm text-neutral-600">{v.dns === "cloudflare" ? "Cloudflare is connected: the record is created when the proxy next syncs. If it does not appear, check Activity for a DNS warning." : prod.detail}</p>
                 {v.dns !== "cloudflare" && <Records rows={prod.records} />}

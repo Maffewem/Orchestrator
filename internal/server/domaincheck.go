@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"slices"
@@ -25,7 +26,7 @@ var errOtherAddress = errors.New("resolves to a private address that isn't this 
 
 // checkAddress asks for a hostname the way a visitor would. It connects only to public addresses
 // and to the device's own, so the check can't be used to look around the server's network.
-func checkAddress(ctx context.Context, host string, deviceIPs []string, schemes []string) domainCheck {
+func checkAddress(ctx context.Context, host string, deviceIPs []string, schemes []string, tunnel bool) domainCheck {
 	client := &http.Client{
 		Timeout: 8 * time.Second,
 		Transport: &http.Transport{
@@ -61,6 +62,7 @@ func checkAddress(ctx context.Context, host string, deviceIPs []string, schemes 
 			out.Status, out.Detail = 0, explainCheckError(err)
 			continue
 		}
+		n, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 1))
 		resp.Body.Close()
 		out.Status = resp.StatusCode
 		switch {
@@ -72,6 +74,9 @@ func checkAddress(ctx context.Context, host string, deviceIPs []string, schemes 
 			out.OK, out.Detail = true, "The worker answered, with an error page of its own."
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			out.OK, out.Detail = true, "It answers and asks visitors to sign in."
+		case tunnel && resp.StatusCode == http.StatusNotFound && n == 0:
+			// cloudflared answers a hostname it has no route for with an empty 404.
+			out.Detail = "Cloudflare's tunnel answers \"not found\", so it probably doesn't have a route for this address yet. That can take a minute."
 		case resp.StatusCode == http.StatusNotFound:
 			out.OK, out.Detail = true, "It answers, but its front page doesn't exist. That is normal for some apps."
 		default:
@@ -132,5 +137,5 @@ func (s *Server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	if !tunnel {
 		schemes = append(schemes, "http")
 	}
-	writeJSON(w, http.StatusOK, checkAddress(r.Context(), req.Hostname, v.Addresses, schemes))
+	writeJSON(w, http.StatusOK, checkAddress(r.Context(), req.Hostname, v.Addresses, schemes, tunnel))
 }

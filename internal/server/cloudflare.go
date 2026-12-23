@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -120,8 +121,11 @@ func (s *Server) cfRaw(ctx context.Context, timeout time.Duration, token, method
 }
 
 type cfZone struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Account struct {
+		ID string `json:"id"`
+	} `json:"account"`
 }
 
 type cfRecord struct {
@@ -157,7 +161,7 @@ func (s *Server) cfZoneFor(ctx context.Context, token, host string) (*cfZone, er
 }
 
 // syncDNS points each hostname at the device with an A record in the matching Cloudflare
-// zone. It only creates or updates records, never deletes, and never touches a name that
+// zone. It only creates or updates records (releaseDNS removes them), and never touches a name that
 // already has a CNAME. Problems become events: a proxy sync should not fail over DNS.
 func (s *Server) syncDNS(ctx context.Context, d *store.Device, hosts []string) {
 	tok := s.cloudflareToken(ctx)
@@ -218,6 +222,68 @@ func (s *Server) cfUpsertA(ctx context.Context, tok, zone, host, ip string, prox
 			return err
 		}
 		s.event(ctx, deviceID, "info", "dns.sync", fmt.Sprintf("Cloudflare: %s -> %s updated", host, ip))
+	}
+	return nil
+}
+
+// directHosts are the hostnames a project is served on by its device itself, not through a tunnel.
+func (s *Server) directHosts(ctx context.Context, p *store.Project) map[string]bool {
+	out := map[string]bool{}
+	if pf, base := s.urlPrefs(ctx, p.ID), s.baseDomain(ctx); base != "" && pf.Production && !pf.Tunnel {
+		out[slug(p.Name)+"."+base] = true
+	}
+	list, _ := s.store.ListDomains(ctx, p.ID)
+	for _, dm := range list {
+		if dm.Access != "tunnel" {
+			out[dm.Hostname] = true
+		}
+	}
+	return out
+}
+
+// releaseDNS removes the A records of hostnames nothing is served on any more. was is what
+// directHosts said before the change. It only removes records Orchestrator made that still point at
+// this device, and keeps a name another project uses (path routes share one).
+func (s *Server) releaseDNS(ctx context.Context, p *store.Project, was map[string]bool) {
+	tok := s.cloudflareToken(ctx)
+	if tok == "" || len(was) == 0 {
+		return
+	}
+	all, err := s.store.ListProjects(ctx)
+	if err != nil {
+		return
+	}
+	for _, o := range all { // p itself is here too, unless it was just deleted
+		for h := range s.directHosts(ctx, o) {
+			delete(was, h)
+		}
+	}
+	d, err := s.store.GetDevice(ctx, p.DeviceID)
+	if err != nil {
+		return
+	}
+	for h := range was {
+		if err := s.cfDeleteA(ctx, tok, h, ipv4s(d)); err != nil {
+			s.event(ctx, d.ID, "warning", "dns.sync", h+": couldn't remove the DNS record: "+err.Error())
+		}
+	}
+}
+
+func (s *Server) cfDeleteA(ctx context.Context, tok, host string, ips []string) error {
+	z, err := s.cfZoneFor(ctx, tok, host)
+	if err != nil || z == nil {
+		return err
+	}
+	var recs []cfRecord
+	if err := s.cfCall(ctx, tok, http.MethodGet, "/zones/"+z.ID+"/dns_records?name="+url.QueryEscape(host), nil, &recs); err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		if rec.Type == "A" && rec.managed() && slices.Contains(ips, rec.Content) {
+			if err := s.cfCall(ctx, tok, http.MethodDelete, "/zones/"+z.ID+"/dns_records/"+rec.ID, nil, nil); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

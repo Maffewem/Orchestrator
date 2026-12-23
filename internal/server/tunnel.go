@@ -338,7 +338,8 @@ func (s *Server) applyTunnelRoutes(ctx context.Context, d *store.Device, cfg tun
 	return warns
 }
 
-// cfUpsertTunnelCNAME points host at the tunnel. It never replaces an A/AAAA record.
+// cfUpsertTunnelCNAME points host at the tunnel. An A or AAAA record Orchestrator made itself (the
+// hostname used to go straight to the device) is replaced; one a person made is left alone.
 func (s *Server) cfUpsertTunnelCNAME(ctx context.Context, tok, host, target string) error {
 	z, err := s.cfZoneFor(ctx, tok, host)
 	if err != nil {
@@ -352,8 +353,27 @@ func (s *Server) cfUpsertTunnelCNAME(ctx context.Context, tok, host, target stri
 		return err
 	}
 	want := map[string]any{"type": "CNAME", "name": host, "content": target, "proxied": true, "ttl": 1, "comment": dnsManagedComment}
+	// A CNAME can't sit beside address records, so ours have to go first. Check them all before
+	// removing any, so a name with someone else's record is left exactly as it was.
+	var ours []cfRecord
+	for _, rec := range recs {
+		if rec.Type != "A" && rec.Type != "AAAA" {
+			continue
+		}
+		if !rec.managed() {
+			return fmt.Errorf("a %s record already exists for this name that Orchestrator did not create, leaving it alone. Delete it in Cloudflare if this hostname should use the tunnel", rec.Type)
+		}
+		ours = append(ours, rec)
+	}
+	for _, rec := range ours {
+		if err := s.cfCall(ctx, tok, http.MethodDelete, "/zones/"+z.ID+"/dns_records/"+rec.ID, nil, nil); err != nil {
+			return err
+		}
+	}
 	for _, rec := range recs {
 		switch {
+		case rec.Type == "A" || rec.Type == "AAAA":
+			continue
 		case rec.Type == "CNAME" && rec.Content == target && rec.Proxied:
 			return nil
 		case rec.Type == "CNAME" && !rec.managed() && !strings.HasSuffix(strings.ToLower(rec.Content), ".cfargotunnel.com"):
@@ -814,4 +834,150 @@ func (s *Server) handleSetProjectTunnel(w http.ResponseWriter, r *http.Request) 
 	out := s.projectTunnel(ctx, p, d)
 	out.Warnings = v.Warnings
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleCreateTunnel makes a Cloudflare Tunnel for a device with the connected API token, so that
+// nobody has to create one by hand and copy its token across: POST /api/devices/{id}/tunnel/create.
+// A device that already has a tunnel is left as it is.
+func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
+	d, ok := s.lookupDevice(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Via string `json:"via"`
+		// Hostname is the address about to be served; its zone says which account to use.
+		Hostname string `json:"hostname"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	s.tunnelCreate.Lock()
+	defer s.tunnelCreate.Unlock()
+	if _, has := s.tunnelConfig(ctx, d.ID); has {
+		writeJSON(w, http.StatusOK, s.tunnelView(ctx, d))
+		return
+	}
+	cfTok := s.cloudflareToken(ctx)
+	switch {
+	case req.Via != "" && req.Via != "proxy":
+		writeError(w, http.StatusBadRequest, "via must be empty (direct) or proxy")
+		return
+	case cfTok == "":
+		writeError(w, http.StatusConflict, "connect Cloudflare in Settings first")
+		return
+	case !hasCap(d, api.CapTunnel):
+		writeError(w, http.StatusConflict, "this device's agent is too old for tunnels; update it from the Updates page first")
+		return
+	case req.Via == "proxy" && !hasCap(d, api.CapProxy):
+		writeError(w, http.StatusConflict, errAgentTooOld(d, "the device proxy").Error())
+		return
+	}
+	tok, err := s.cfCreateTunnel(ctx, cfTok, strings.ToLower(req.Hostname), d)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	cfg := tunnelConfig{Token: tok, Via: req.Via}
+	if err := s.saveTunnelConfig(ctx, d.ID, &cfg); err != nil {
+		s.internal(w, err)
+		return
+	}
+	if _, err := s.store.CreateCommand(ctx, d.ID, api.ActionTunnelSync, tunnelContainer, map[string]string{"token": tok}); err != nil {
+		s.internal(w, err)
+		return
+	}
+	s.event(ctx, d.ID, "info", "tunnel.enabled", "Cloudflare Tunnel created for "+d.Name+" by "+identityFrom(r).Name)
+	writeJSON(w, http.StatusAccepted, s.tunnelView(ctx, d))
+}
+
+// cfCreateTunnel returns the connector token of the device's tunnel, creating the tunnel in the
+// account that holds host's zone when there is none under the device's name.
+func (s *Server) cfCreateTunnel(ctx context.Context, cfTok, host string, d *store.Device) (string, error) {
+	if !validHostname(host) {
+		return "", errors.New("enter the address first")
+	}
+	z, err := s.cfZoneFor(ctx, cfTok, host)
+	if err != nil {
+		return "", err
+	}
+	if z == nil || z.Account.ID == "" {
+		return "", fmt.Errorf("%s isn't in a domain your Cloudflare token can reach. Add the domain to Cloudflare or give the token access to it", host)
+	}
+	// The end of the device's ID keeps two devices with the same name apart.
+	suffix := d.ID[max(0, len(d.ID)-6):]
+	name := "orchestrator-" + slug(d.Name) + "-" + suffix
+	base := "/accounts/" + z.Account.ID + "/cfd_tunnel"
+	needs := func(err error) error {
+		var ce *cfError
+		if errors.As(err, &ce) && (ce.Status == http.StatusUnauthorized || ce.Status == http.StatusForbidden) {
+			return errors.New("your Cloudflare token can't manage tunnels. In Cloudflare, give it Account > Cloudflare Tunnel > Edit, then try again")
+		}
+		return err
+	}
+	var found []struct {
+		ID string `json:"id"`
+	}
+	if err := s.cfCall(ctx, cfTok, http.MethodGet, base+"?is_deleted=false&name="+url.QueryEscape(name), nil, &found); err != nil {
+		return "", needs(err)
+	}
+	if len(found) == 0 {
+		found = append(found, struct {
+			ID string `json:"id"`
+		}{})
+		if err := s.cfCall(ctx, cfTok, http.MethodPost, base, map[string]string{"name": name, "config_src": "cloudflare"}, &found[0]); err != nil {
+			return "", needs(err)
+		}
+	}
+	var tok string
+	if err := s.cfCall(ctx, cfTok, http.MethodGet, base+"/"+found[0].ID+"/token", nil, &tok); err != nil {
+		return "", needs(err)
+	}
+	if _, err := parseTunnelToken(tok); err != nil {
+		return "", errors.New("Cloudflare didn't return a usable tunnel token")
+	}
+	return tok, nil
+}
+
+// dropTunnelRoutes takes a deleted project's hostnames off its device's tunnel, with their DNS
+// records. Routes that point at a port rather than at the project keep working while its
+// container runs, so they only go when the container does.
+func (s *Server) dropTunnelRoutes(ctx context.Context, p *store.Project, containerRemoved bool) {
+	cfg, ok := s.tunnelConfig(ctx, p.DeviceID)
+	if !ok {
+		return
+	}
+	var keep []tunnelRoute
+	var dropped []string
+	for _, rt := range cfg.Routes {
+		if (rt.Managed && rt.Service == "project:"+p.Name) || (containerRemoved && rt.Project == p.ID) {
+			dropped = append(dropped, rt.Hostname)
+		} else {
+			keep = append(keep, rt)
+		}
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	cfg.Routes = keep
+	if err := s.saveTunnelConfig(ctx, p.DeviceID, &cfg); err != nil {
+		s.log.Error("save tunnel routes", "err", err)
+		return
+	}
+	tok := s.cloudflareToken(ctx)
+	d, err := s.store.GetDevice(ctx, p.DeviceID)
+	t, terr := parseTunnelToken(cfg.Token)
+	if tok == "" || err != nil || terr != nil {
+		return
+	}
+	warns := s.applyTunnelRoutes(ctx, d, cfg, tok)
+	for _, h := range dropped {
+		if err := s.cfDeleteTunnelCNAME(ctx, tok, h, t.Tunnel+".cfargotunnel.com"); err != nil {
+			warns = append(warns, h+": couldn't remove the DNS record: "+err.Error())
+		}
+	}
+	for _, w := range warns {
+		s.event(ctx, d.ID, "warning", "tunnel.routes", w)
+	}
 }

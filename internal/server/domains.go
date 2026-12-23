@@ -129,6 +129,10 @@ type domainsView struct {
 	LANOnly bool `json:"lan_only"`
 	// TunnelReady is true when the device runs a Cloudflare Tunnel that hostnames can be routed through.
 	TunnelReady bool `json:"tunnel_ready"`
+	// TunnelSetup says why a tunnel can't be created from here for a device without one:
+	// "" (it can), no_cloudflare or agent_too_old.
+	TunnelSetup string `json:"tunnel_setup"`
+	DeviceID    string `json:"device_id"`
 	// TunnelVia is "" (the tunnel sends traffic straight to workers) or "proxy" (through the device proxy).
 	TunnelVia string `json:"tunnel_via"`
 	// Warnings are problems applying the last change (for example a tunnel hostname Cloudflare refused).
@@ -197,6 +201,14 @@ func (s *Server) domainsView(ctx context.Context, p *store.Project) (*domainsVie
 	tcfg, hasTunnel := s.tunnelConfig(ctx, p.DeviceID)
 	v.TunnelReady = hasTunnel
 	v.TunnelVia = tcfg.Via
+	v.DeviceID = d.ID
+	switch {
+	case hasTunnel:
+	case !hasCap(d, api.CapTunnel):
+		v.TunnelSetup = "agent_too_old"
+	case s.cloudflareToken(ctx) == "":
+		v.TunnelSetup = "no_cloudflare"
+	}
 	tunnelID := ""
 	if hasTunnel {
 		if t, err := parseTunnelToken(tcfg.Token); err == nil {
@@ -289,6 +301,7 @@ func (s *Server) handleSetURLs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	was := s.directHosts(r.Context(), p)
 	b, _ := json.Marshal(req)
 	if err := s.store.SetSetting(r.Context(), settingURLPrefs+p.ID, string(b)); err != nil {
 		s.internal(w, err)
@@ -296,6 +309,7 @@ func (s *Server) handleSetURLs(w http.ResponseWriter, r *http.Request) {
 	}
 	warns := s.reconcileTunnelHosts(r.Context(), p)
 	s.syncProxy(r.Context(), p.DeviceID)
+	s.releaseDNS(r.Context(), p, was)
 	s.writeDomains(w, r, http.StatusOK, warns...)
 }
 
@@ -360,12 +374,14 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such domain")
 		return
 	}
+	was := s.directHosts(r.Context(), p)
 	if err := s.store.DeleteDomain(r.Context(), dm.ID); err != nil {
 		s.internal(w, err)
 		return
 	}
 	s.reconcileTunnelHosts(r.Context(), p)
 	s.syncProxy(r.Context(), p.DeviceID)
+	s.releaseDNS(r.Context(), p, was)
 	w.WriteHeader(http.StatusNoContent)
 }
 

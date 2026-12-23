@@ -81,13 +81,22 @@ test("copied details never hold secrets", () => {
 });
 
 test("how an address is connected", () => {
-  const home = { lanOnly: true, tunnelReady: true, tunnelVia: "proxy" as const, baseDomain: true };
+  const home = { lanOnly: true, tunnelReady: true, tunnelVia: "proxy" as const, baseDomain: true, tunnelSetup: "" as const };
   assert.deepEqual([planAddress("network", home, null).method, planAddress("anyone", home, null).method, planAddress("people", home, null).method], ["direct", "tunnel", "tunnel"]);
   assert.equal(planAddress("network", home, null).public, false);
   assert.ok(planAddress("network", home, "tunnel").note);
-  assert.equal(planAddress("anyone", { ...home, tunnelReady: false }, null).needsTunnel, true);
+  const bare = { ...home, tunnelReady: false, tunnelVia: "" as const };
+  for (const who of ["anyone", "people"] as const) {
+    const made = planAddress(who, bare, null);
+    assert.deepEqual([made.method, made.createsTunnel, made.canLogin, made.blocker], ["tunnel", true, true, undefined], "a tunnel is made as part of this");
+  }
+  assert.equal(planAddress("network", bare, null).createsTunnel, undefined);
+  assert.equal(planAddress("anyone", { ...bare, lanOnly: false }, null).method, "direct", "a public device doesn't need one");
+  assert.match(planAddress("anyone", { ...bare, tunnelSetup: "no_cloudflare" }, null).blocker!, /connect Cloudflare/);
+  assert.match(planAddress("anyone", { ...bare, tunnelSetup: "agent_too_old" }, null).blocker!, /update the agent/);
   const straight = { ...home, tunnelVia: "" as const };
   assert.ok(planAddress("people", straight, null).blocker, "sign-in can't sit in front of a direct tunnel");
+  assert.equal(planAddress("people", straight, null).needsProxyTunnel, true);
   assert.equal(planAddress("people", { ...straight, lanOnly: false }, null).method, "direct");
 });
 

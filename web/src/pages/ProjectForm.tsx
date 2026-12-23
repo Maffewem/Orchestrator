@@ -672,11 +672,11 @@ export default function ProjectForm({
           {volRaw ? (
             <textarea className={cx(inputClass, "font-mono")} rows={3} value={volumes} onChange={(e) => setVolumes(e.target.value)} />
           ) : (
-            <VolumeList lines={lines(volumes)} onAdd={() => setVolWizard(true)} onRemove={(i) => setVolumes(lines(volumes).filter((_, j) => j !== i).join("\n"))} />
+            <VolumeList lines={lines(volumes)} encrypted={devices.data?.find((d) => d.id === device)?.host.encrypted} onAdd={() => setVolWizard(true)} onRemove={(i) => setVolumes(lines(volumes).filter((_, j) => j !== i).join("\n"))} />
           )}
           <button type="button" className="mt-2 text-xs text-neutral-500 underline" onClick={() => setVolRaw(!volRaw)}>{volRaw ? "Back to the guided list" : "Edit as text"}</button>
         </Field>
-        {volWizard && <VolumeWizard workerName={name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => setVolumes([...lines(volumes), l].join("\n"))} />}
+        {volWizard && <VolumeWizard encrypted={devices.data?.find((d) => d.id === device)?.host.encrypted} workerName={name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => setVolumes([...lines(volumes), l].join("\n"))} />}
         {!isAdmin && (
           <p className="text-sm text-neutral-500">
             Only administrators can mount host folders (a /path source), because that gives the container access to the device itself. Named volumes are fine.

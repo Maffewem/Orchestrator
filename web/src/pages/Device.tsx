@@ -1,3 +1,4 @@
+import { encryptedNeeds, missingEncrypted } from "../components/VolumeWizard";
 import { useEffect, useState } from "react";
 import { Route, Routes, useNavigate, useParams } from "react-router";
 import { Trash2 } from "lucide-react";
@@ -876,7 +877,7 @@ function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => vo
                     ) : (
                       <select className={`${inputClass} w-full`} value={dest[p.id] ?? ""} onChange={(e) => setDest({ ...dest, [p.id]: e.target.value })} aria-label={`Move ${p.name} to`}>
                         <option value="">Do not migrate</option>
-                        {targets.map((t) => (
+                        {targets.filter((t) => missingEncrypted(encryptedNeeds(p.runtime.volumes, d.host.encrypted), t.host.encrypted).length === 0).map((t) => (
                           <option key={t.id} value={t.id}>
                             {label(t)}
                           </option>

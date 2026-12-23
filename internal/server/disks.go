@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,8 @@ var diskActions = map[string]string{
 	"format":    api.ActionDiskFormat,
 	"partition": api.ActionDiskPartition,
 	"mount":     api.ActionDiskMount,
+	"encrypt":   api.ActionDiskEncrypt,
+	"unlock":    api.ActionDiskUnlock,
 	"unmount":   api.ActionDiskUnmount,
 	"share":     api.ActionShareMount,
 }
@@ -76,7 +79,7 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := map[string]string{}
-	for _, k := range []string{"device", "fstype", "label", "layout", "mountpoint", "options", "persist", "confirm", "kind", "source", "username", "password"} {
+	for _, k := range []string{"device", "fstype", "label", "layout", "mountpoint", "options", "persist", "confirm", "kind", "source", "username", "password", "uuid", "size_gb", "delete"} {
 		if v := strings.TrimSpace(req[k]); v != "" || k == "password" {
 			args[k] = v
 		}
@@ -84,7 +87,30 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 	if args["password"] == "" {
 		delete(args, "password")
 	}
+	if (action == api.ActionDiskEncrypt || action == api.ActionDiskUnlock) && !hasCap(d, api.CapDiskCrypt) {
+		writeError(w, http.StatusConflict, "this device's agent can't manage encrypted disks; update it from the Updates page first")
+		return
+	}
 	switch action {
+	case api.ActionDiskEncrypt:
+		if args["mountpoint"] == "" {
+			writeError(w, http.StatusBadRequest, "choose a folder to mount at")
+			return
+		}
+		if args["device"] == "" {
+			if n, err := strconv.Atoi(args["size_gb"]); err != nil || n < 1 {
+				writeError(w, http.StatusBadRequest, "choose a size in whole GB")
+				return
+			}
+		} else if args["confirm"] != args["device"] {
+			writeError(w, http.StatusBadRequest, "type the device path ("+args["device"]+") to confirm")
+			return
+		}
+	case api.ActionDiskUnlock:
+		if args["uuid"] == "" {
+			writeError(w, http.StatusBadRequest, "choose an encrypted disk")
+			return
+		}
 	case api.ActionDiskFormat, api.ActionDiskPartition:
 		if args["device"] == "" || !strings.HasPrefix(args["device"], "/dev/") {
 			writeError(w, http.StatusBadRequest, "choose a disk or partition")
@@ -101,6 +127,18 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case api.ActionDiskUnmount:
+		if args["delete"] == "1" && args["confirm"] != args["mountpoint"] {
+			writeError(w, http.StatusBadRequest, "type the folder to confirm")
+			return
+		}
+		if args["delete"] == "1" {
+			// Kept so the key can be forgotten once the volume is gone.
+			for _, e := range d.Host.Encrypted {
+				if e.Mountpoint == args["mountpoint"] {
+					req["uuid"] = e.UUID
+				}
+			}
+		}
 		if args["mountpoint"] == "" {
 			writeError(w, http.StatusBadRequest, "choose a mountpoint")
 			return
@@ -116,6 +154,14 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 		who = id.Name
 	}
 	args["by"] = who // audit trail; the agent ignores it
+	delete(args, "uuid")
+	if action == api.ActionDiskUnlock || args["delete"] == "1" {
+		args["uuid"] = strings.TrimSpace(req["uuid"])
+	}
+	recovery := ""
+	if action == api.ActionDiskEncrypt {
+		args["uuid"], recovery = s.newDiskKey(r.Context(), d.ID)
+	}
 	cmd, err := s.store.CreateCommand(r.Context(), d.ID, action, args["device"]+args["mountpoint"], args)
 	if err != nil {
 		s.internal(w, err)
@@ -123,6 +169,14 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 	}
 	s.event(r.Context(), d.ID, "warning", action+".requested", diskSummary(who, action, args, d.Name, "requested"))
 	// The password is only needed by the agent: it is dropped from the stored command once the agent reports back.
+	if recovery != "" {
+		// Shown to the admin once; the server forgets it when the disk has been set up.
+		writeJSON(w, http.StatusAccepted, struct {
+			*api.Command
+			RecoveryKey string `json:"recovery_key"`
+		}{scrubCommand(cmd), recovery})
+		return
+	}
 	writeJSON(w, http.StatusAccepted, scrubCommand(cmd))
 }
 
@@ -171,8 +225,15 @@ func diskSummary(who, action string, a map[string]string, device, state string) 
 		if a["persist"] == "1" {
 			what += " (at boot)"
 		}
+	case api.ActionDiskEncrypt:
+		what = fmt.Sprintf("encrypt %s at %s", orDefault(a["device"], "a new "+a["size_gb"]+" GB volume"), a["mountpoint"])
+	case api.ActionDiskUnlock:
+		what = "unlock an encrypted disk"
 	case api.ActionDiskUnmount:
 		what = "unmount " + a["mountpoint"]
+		if a["delete"] == "1" {
+			what = "delete the encrypted volume at " + a["mountpoint"]
+		}
 	case api.ActionShareMount:
 		what = fmt.Sprintf("mount %s share %s at %s", a["kind"], a["source"], a["mountpoint"])
 	}

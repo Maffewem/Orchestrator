@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { HardDrive, Network, RefreshCw, Usb } from "lucide-react";
-import { api, type Device, type Disk, type DiskShare, type DiskVolume } from "../api";
+import { HardDrive, Lock, LockOpen, Network, RefreshCw, Usb } from "lucide-react";
+import { api, type Device, type Disk, type DiskShare, type DiskVolume, type EncryptedMount } from "../api";
 import { bytes, pct, usePoll } from "../lib";
 import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, Meter, Modal, WarnNote, inputClass } from "./ui";
 import { confirmDialog, notify } from "./dialogs";
@@ -13,13 +13,17 @@ type Dialog =
   | { kind: "partition"; disk: Disk }
   | { kind: "mount"; vol: DiskVolume }
   | { kind: "share" }
+  | { kind: "volume" }
+  | { kind: "delete"; mountpoint: string }
   | { kind: "image"; disk: Disk };
 
 const name = (path: string) => path.replace(/^\/dev\//, "");
 
 /** Runs a disk action on the device and waits for the agent's answer. */
-async function run(deviceId: string, action: Parameters<typeof api.diskAction>[1], args: Record<string, string>) {
-  const r = await waitFor((await api.diskAction(deviceId, action, args)).id);
+async function run(deviceId: string, action: Parameters<typeof api.diskAction>[1], args: Record<string, string>, onRecovery?: (key: string) => void) {
+  const cmd = await api.diskAction(deviceId, action, args);
+  if (cmd.recovery_key) onRecovery?.(cmd.recovery_key);
+  const r = await waitFor(cmd.id);
   if (r.status === "failed") throw new Error(r.error ?? "Failed");
   return r.output ?? "";
 }
@@ -69,6 +73,31 @@ export default function Disks({ d }: { d: Device }) {
     }
   };
 
+  const unlock = async (uuid: string) => {
+    setBusy(uuid);
+    try {
+      notify(await run(d.id, "unlock", { uuid }), "success");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+      list.reload();
+    }
+  };
+  const lock = async (mountpoint: string) => {
+    const ok = await confirmDialog({ title: `Lock ${mountpoint}?`, message: "Stop the workers that use it first. It stays locked until you unlock it here.", confirmLabel: "Lock" });
+    if (!ok) return;
+    setBusy(mountpoint);
+    try {
+      notify(await run(d.id, "unmount", { mountpoint }), "success");
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+      list.reload();
+    }
+  };
+
   return (
     <div className="space-y-6">
       <Card>
@@ -94,10 +123,41 @@ export default function Disks({ d }: { d: Device }) {
         </div>
       </Card>
 
+      {d.host.capabilities?.includes("disk-crypt") && (
+        <Card>
+          <CardHeader
+            title="Encrypted volumes"
+            subtitle="Encrypted space on the system disk. Nothing is erased."
+            action={<Button icon={<Lock className="size-4" />} onClick={() => setDialog({ kind: "volume" })}>New volume</Button>}
+          />
+          <ul className="divide-y divide-neutral-100">
+            {(d.host.encrypted ?? []).filter((e) => e.file).map((e) => (
+              <li key={e.uuid} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs break-all">{e.mountpoint}</span>
+                    <CryptBadge unlocked={e.unlocked} />
+                  </div>
+                  <div className="mt-0.5 text-xs text-neutral-500">{e.size_gb} GB</div>
+                </div>
+                <div className="flex gap-2">
+                  {e.unlocked ? (
+                    <Button size="sm" loading={busy === e.mountpoint} onClick={() => lock(e.mountpoint)}>Lock</Button>
+                  ) : (
+                    <Button size="sm" variant="primary" loading={busy === e.uuid} onClick={() => unlock(e.uuid)}>Unlock</Button>
+                  )}
+                  <Button size="sm" variant="danger" onClick={() => setDialog({ kind: "delete", mountpoint: e.mountpoint })}>Erase…</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
       {!rep && !list.error && <Loading />}
       {rep?.disks.length === 0 && <Card><p className="p-5 text-sm text-neutral-500">No disks found on this device.</p></Card>}
       {rep?.disks.map((disk) => (
-        <DiskCard key={disk.path} disk={disk} busy={busy} onUnmount={unmount} onDialog={setDialog} />
+        <DiskCard key={disk.path} disk={disk} busy={busy} encrypted={d.host.encrypted ?? []} onUnlock={unlock} onLock={lock} onUnmount={unmount} onDialog={setDialog} />
       ))}
 
       {rep && (
@@ -124,12 +184,20 @@ export default function Disks({ d }: { d: Device }) {
       {dialog?.kind === "format" && <FormatDialog d={d} {...dialog} onClose={() => { setDialog(null); list.reload(); }} />}
       {dialog?.kind === "partition" && <PartitionDialog d={d} disk={dialog.disk} onClose={() => { setDialog(null); list.reload(); }} />}
       {dialog?.kind === "mount" && <MountDialog d={d} vol={dialog.vol} onClose={() => { setDialog(null); list.reload(); }} />}
+      {dialog?.kind === "volume" && <VolumeDialog d={d} onClose={() => { setDialog(null); list.reload(); }} />}
+      {dialog?.kind === "delete" && <DeleteDialog d={d} mountpoint={dialog.mountpoint} onClose={() => { setDialog(null); list.reload(); }} />}
       {dialog?.kind === "share" && <ShareDialog d={d} onClose={() => { setDialog(null); list.reload(); }} />}
     </div>
   );
 }
 
-function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: string | null; onUnmount: (mp: string) => void; onDialog: (d: Dialog) => void }) {
+interface Crypt {
+  encrypted: EncryptedMount[];
+  onUnlock: (uuid: string) => void;
+  onLock: (mountpoint: string) => void;
+}
+
+function DiskCard({ disk, busy, encrypted, onUnlock, onLock, onUnmount, onDialog }: { disk: Disk; busy: string | null; onUnmount: (mp: string) => void; onDialog: (d: Dialog) => void } & Crypt) {
   const parts = disk.partitions ?? [];
   const rows = parts.length > 0 ? parts : [disk.volume];
   const meta = [bytes(disk.size_bytes), disk.model, disk.medium === "emmc" ? "eMMC (soldered flash)" : disk.medium === "sd" ? "microSD card" : disk.transport?.toUpperCase(), disk.kind === "loop" ? "loop device (file-backed)" : disk.removable ? "removable" : disk.rotational ? "HDD" : disk.medium ? "" : "SSD/flash"].filter(Boolean);
@@ -141,7 +209,7 @@ function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: strin
           <div className="min-w-0">
             <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
               <span className="font-mono">{disk.path}</span>
-              {disk.empty ? <Badge tone="warn">No media</Badge> : disk.system ? <Badge tone="bad">System disk</Badge> : disk.protected ? <Badge tone="warn">In use</Badge> : <Badge tone="ok">Free</Badge>}
+              {disk.empty ? <Badge tone="warn">No media</Badge> : disk.system ? <Badge tone="bad">System disk</Badge> : disk.protected ? (rows.some((v) => encrypted.some((e) => e.uuid === v.uuid)) ? null : <Badge tone="warn">In use</Badge>) : <Badge tone="ok">Free</Badge>}
             </h3>
             <p className="mt-0.5 truncate text-xs text-neutral-500">{meta.join(" · ")}</p>
           </div>
@@ -155,9 +223,9 @@ function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: strin
           </Button>
         </div>
       </div>
-      {disk.protected && <p className="border-b border-neutral-100 bg-neutral-50 px-5 py-2 text-xs text-neutral-600">🔒 {disk.protected}</p>}
+      {disk.protected && !rows.some((v) => encrypted.some((e) => e.uuid === v.uuid)) && <p className="border-b border-neutral-100 bg-neutral-50 px-5 py-2 text-xs text-neutral-600">🔒 {disk.protected}</p>}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="stack-table w-full text-sm sm:min-w-[640px]">
           <thead>
             <tr className="text-left text-xs text-neutral-500">
               <th className="px-5 py-2 font-medium">Volume</th>
@@ -170,7 +238,7 @@ function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: strin
           </thead>
           <tbody>
             {rows.map((v) => (
-              <VolumeRow key={v.path} v={v} disk={disk} whole={parts.length === 0} busy={busy === v.mountpoint} onUnmount={onUnmount} onDialog={onDialog} />
+              <VolumeRow key={v.path} v={v} disk={disk} whole={parts.length === 0} busy={busy === v.mountpoint || busy === v.uuid} crypt={encrypted.find((e) => e.uuid === v.uuid)} busyLock={busy} onUnlock={onUnlock} onLock={onLock} onUnmount={onUnmount} onDialog={onDialog} />
             ))}
           </tbody>
         </table>
@@ -179,18 +247,42 @@ function DiskCard({ disk, busy, onUnmount, onDialog }: { disk: Disk; busy: strin
   );
 }
 
-function VolumeRow({ v, disk, whole, busy, onUnmount, onDialog }: { v: DiskVolume; disk: Disk; whole: boolean; busy: boolean; onUnmount: (mp: string) => void; onDialog: (d: Dialog) => void }) {
+function VolumeRow({ v, disk, whole, busy, busyLock, crypt, onUnlock, onLock, onUnmount, onDialog }: { v: DiskVolume; disk: Disk; whole: boolean; busy: boolean; busyLock: string | null; crypt?: EncryptedMount; onUnlock: (uuid: string) => void; onLock: (mp: string) => void; onUnmount: (mp: string) => void; onDialog: (d: Dialog) => void }) {
   const locked = !!v.protected || disk.system || (whole && !!disk.protected && !v.mountpoint);
+  if (crypt)
+    return (
+      <tr className="border-t border-neutral-100 align-middle">
+        <td className="px-5 py-3" data-label="Volume">
+          <div className="font-mono text-xs">{v.path}</div>
+        </td>
+        <td className="px-3 py-3" data-label="Filesystem">
+          <CryptBadge unlocked={crypt.unlocked} />
+        </td>
+        <td className="px-3 py-3 tabular-nums" data-label="Size">{bytes(v.size_bytes)}</td>
+        <td className="w-40 px-3 py-3" data-label="Used"><span className="text-neutral-400">—</span></td>
+        <td className="px-3 py-3" data-label="Mounted at"><span className="font-mono text-xs">{crypt.mountpoint}</span></td>
+        <td className="px-5 py-3">
+          <div className="flex justify-end gap-2">
+            {crypt.unlocked ? (
+              <Button size="sm" loading={busyLock === crypt.mountpoint} onClick={() => onLock(crypt.mountpoint)}>Lock</Button>
+            ) : (
+              <Button size="sm" variant="primary" loading={busy} onClick={() => onUnlock(crypt.uuid)}>Unlock</Button>
+            )}
+            <Button size="sm" variant="danger" onClick={() => onDialog({ kind: "delete", mountpoint: crypt.mountpoint })}>Erase…</Button>
+          </div>
+        </td>
+      </tr>
+    );
   return (
     <tr className="border-t border-neutral-100 align-middle">
-      <td className="px-5 py-3">
+      <td className="px-5 py-3" data-label="Volume">
         <div className="font-mono text-xs">{v.path}</div>
         {v.label && <div className="text-xs text-neutral-500">{v.label}</div>}
       </td>
-      <td className="px-3 py-3">{v.fstype ? <Badge>{v.fstype}</Badge> : <span className="text-neutral-400">none</span>}</td>
-      <td className="px-3 py-3 tabular-nums">{bytes(v.size_bytes)}</td>
-      <td className="w-40 px-3 py-3">{v.mountpoint && v.used_bytes ? <Meter value={pct(v.used_bytes, v.size_bytes)} label={bytes(v.used_bytes)} /> : <span className="text-neutral-400">—</span>}</td>
-      <td className="px-3 py-3">
+      <td data-label="Filesystem" className="px-3 py-3">{v.fstype ? <Badge>{v.fstype}</Badge> : <span className="text-neutral-400">none</span>}</td>
+      <td data-label="Size" className="px-3 py-3 tabular-nums">{bytes(v.size_bytes)}</td>
+      <td data-label="Used" className="w-40 px-3 py-3">{v.mountpoint && v.used_bytes ? <Meter value={pct(v.used_bytes, v.size_bytes)} label={bytes(v.used_bytes)} /> : <span className="text-neutral-400">—</span>}</td>
+      <td data-label="Mounted at" className="px-3 py-3">
         {v.mountpoint ? (
           <span className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-xs">{v.mountpoint}</span>
@@ -222,6 +314,87 @@ function VolumeRow({ v, disk, whole, busy, onUnmount, onDialog }: { v: DiskVolum
   );
 }
 
+function CryptBadge({ unlocked }: { unlocked: boolean }) {
+  return (
+    <Badge tone={unlocked ? "ok" : "neutral"}>
+      {unlocked ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
+      {unlocked ? "Encrypted" : "Locked"}
+    </Badge>
+  );
+}
+
+function RecoveryKey({ done, recovery, onClose }: { done: string; recovery: string; onClose: () => void }) {
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-ok">{done}</div>
+      <div>
+        <div className="text-sm font-medium">Recovery key</div>
+        <p className="mt-0.5 text-xs text-neutral-500">Save it somewhere safe. It opens this without the server and is not shown again.</p>
+        <code className="mt-2 block break-all rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-sm">{recovery}</code>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button onClick={() => navigator.clipboard?.writeText(recovery).then(() => notify("Copied", "success"))}>Copy</Button>
+        <Button variant="primary" onClick={onClose}>I've saved it</Button>
+      </div>
+    </div>
+  );
+}
+
+function VolumeDialog({ d, onClose }: { d: Device; onClose: () => void }) {
+  const a = useAction(d, onClose);
+  const [mountpoint, setMountpoint] = useState("/mnt/private");
+  const [size, setSize] = useState("8");
+  const [recovery, setRecovery] = useState("");
+  const gb = Number(size);
+  return (
+    <Modal title="New encrypted volume" onClose={onClose}>
+      {a.done ? (
+        <RecoveryKey done={a.done} recovery={recovery} onClose={onClose} />
+      ) : (
+        <div className="space-y-4">
+          <Field label="Size (GB)" hint="Set aside on the system disk now. 2 GB is always left free.">
+            <input className={inputClass} type="number" inputMode="numeric" min={1} value={size} onChange={(e) => setSize(e.target.value)} />
+          </Field>
+          <Field label="Folder" hint="Put workers' folders inside it.">
+            <input className={inputClass + " font-mono"} value={mountpoint} onChange={(e) => setMountpoint(e.target.value)} />
+          </Field>
+          {a.error && <ErrorNote>{a.error}</ErrorNote>}
+          <div className="flex justify-end gap-2">
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" loading={a.busy} disabled={!mountpoint || !Number.isInteger(gb) || gb < 1} onClick={() => a.go("encrypt", { mountpoint, size_gb: size }, setRecovery)}>
+              Create
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function DeleteDialog({ d, mountpoint, onClose }: { d: Device; mountpoint: string; onClose: () => void }) {
+  const a = useAction(d, onClose);
+  const [confirm, setConfirm] = useState("");
+  return (
+    <Modal title={`Erase ${mountpoint}`} onClose={onClose}>
+      {a.done ? (
+        <Result done={a.done} onClose={onClose} />
+      ) : (
+        <div className="space-y-4">
+          <WarnNote>Everything in this encrypted volume is permanently erased. This cannot be undone.</WarnNote>
+          <Confirm path={mountpoint} value={confirm} onChange={setConfirm} />
+          {a.error && <ErrorNote>{a.error}</ErrorNote>}
+          <div className="flex justify-end gap-2">
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="danger" loading={a.busy} disabled={confirm !== mountpoint} onClick={() => a.go("unmount", { mountpoint, confirm, delete: "1" })}>
+              Erase
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function ShareRow({ s, busy, onUnmount }: { s: DiskShare; busy: boolean; onUnmount: () => void }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
@@ -248,11 +421,11 @@ function useAction(d: Device, onClose: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const go = async (action: Parameters<typeof api.diskAction>[1], args: Record<string, string>) => {
+  const go = async (action: Parameters<typeof api.diskAction>[1], args: Record<string, string>, onRecovery?: (key: string) => void) => {
     setBusy(true);
     setError(null);
     try {
-      setDone(await run(d.id, action, args));
+      setDone(await run(d.id, action, args, onRecovery));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -288,9 +461,15 @@ function FormatDialog({ d, vol, disk, onClose }: { d: Device; vol: DiskVolume; d
   const [fstype, setFstype] = useState("ext4");
   const [label, setLabel] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [encrypt, setEncrypt] = useState(false);
+  const [mountpoint, setMountpoint] = useState(`/mnt/${name(vol.path).replace(/[^A-Za-z0-9._-]/g, "-")}`);
+  const [recovery, setRecovery] = useState("");
+  const canEncrypt = !!d.host.capabilities?.includes("disk-crypt");
   return (
     <Modal title={`Format ${vol.path}`} onClose={onClose}>
-      {a.done ? (
+      {a.done && recovery ? (
+        <RecoveryKey done={a.done} recovery={recovery} onClose={onClose} />
+      ) : a.done ? (
         <Result done={a.done} onClose={onClose} />
       ) : (
         <div className="space-y-4">
@@ -304,6 +483,20 @@ function FormatDialog({ d, vol, disk, onClose }: { d: Device; vol: DiskVolume; d
               </>
             )}
           </WarnNote>
+          {canEncrypt && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
+              <span>
+                Encrypt this disk
+                <span className="block text-xs text-neutral-500">Unlocks by itself after a restart, once the device reaches this server.</span>
+              </span>
+            </label>
+          )}
+          {encrypt ? (
+            <Field label="Mount at" hint="Put workers' folders inside it.">
+              <input className={inputClass + " font-mono"} value={mountpoint} onChange={(e) => setMountpoint(e.target.value)} />
+            </Field>
+          ) : (<>
           <Field label="Filesystem">
             <select className={inputClass} value={fstype} onChange={(e) => setFstype(e.target.value)}>
               <option value="ext4">ext4 (Linux, recommended)</option>
@@ -315,12 +508,13 @@ function FormatDialog({ d, vol, disk, onClose }: { d: Device; vol: DiskVolume; d
           <Field label="Label (optional)" hint="Up to 12 letters, digits, - or _.">
             <input className={inputClass} value={label} maxLength={12} onChange={(e) => setLabel(e.target.value)} />
           </Field>
+          </>)}
           <Confirm path={vol.path} value={confirm} onChange={setConfirm} />
           {a.error && <ErrorNote>{a.error}</ErrorNote>}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="danger" loading={a.busy} disabled={confirm !== vol.path} onClick={() => a.go("format", { device: vol.path, fstype, label, confirm })}>
-              Erase and format
+            <Button variant="danger" loading={a.busy} disabled={confirm !== vol.path || (encrypt && !mountpoint)} onClick={() => (encrypt ? a.go("encrypt", { device: vol.path, mountpoint, confirm }, setRecovery) : a.go("format", { device: vol.path, fstype, label, confirm }))}>
+              {encrypt ? "Erase and encrypt" : "Erase and format"}
             </Button>
           </div>
         </div>

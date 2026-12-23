@@ -146,7 +146,7 @@ export default function Disks({ d }: { d: Device }) {
                   ) : (
                     <Button size="sm" variant="primary" loading={busy === e.uuid} onClick={() => unlock(e.uuid)}>Unlock</Button>
                   )}
-                  <Button size="sm" variant="danger" onClick={() => setDialog({ kind: "delete", mountpoint: e.mountpoint })}>Delete</Button>
+                  <Button size="sm" variant="danger" onClick={() => setDialog({ kind: "delete", mountpoint: e.mountpoint })}>Erase…</Button>
                 </div>
               </li>
             ))}
@@ -268,6 +268,7 @@ function VolumeRow({ v, disk, whole, busy, busyLock, crypt, onUnlock, onLock, on
             ) : (
               <Button size="sm" variant="primary" loading={busy} onClick={() => onUnlock(crypt.uuid)}>Unlock</Button>
             )}
+            <Button size="sm" variant="danger" onClick={() => onDialog({ kind: "delete", mountpoint: crypt.mountpoint })}>Erase…</Button>
           </div>
         </td>
       </tr>
@@ -374,18 +375,18 @@ function DeleteDialog({ d, mountpoint, onClose }: { d: Device; mountpoint: strin
   const a = useAction(d, onClose);
   const [confirm, setConfirm] = useState("");
   return (
-    <Modal title={`Delete ${mountpoint}`} onClose={onClose}>
+    <Modal title={`Erase ${mountpoint}`} onClose={onClose}>
       {a.done ? (
         <Result done={a.done} onClose={onClose} />
       ) : (
         <div className="space-y-4">
-          <WarnNote>Everything in this volume is permanently deleted.</WarnNote>
+          <WarnNote>Everything in this encrypted volume is permanently erased. This cannot be undone.</WarnNote>
           <Confirm path={mountpoint} value={confirm} onChange={setConfirm} />
           {a.error && <ErrorNote>{a.error}</ErrorNote>}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Cancel</Button>
             <Button variant="danger" loading={a.busy} disabled={confirm !== mountpoint} onClick={() => a.go("unmount", { mountpoint, confirm, delete: "1" })}>
-              Delete volume
+              Erase
             </Button>
           </div>
         </div>

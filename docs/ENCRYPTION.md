@@ -9,6 +9,8 @@ Put workers' folders inside the mount point, for example `/mnt/private/photos:/d
 
 Needs `cryptsetup` on the device (`sudo apt install cryptsetup`) and an agent running directly on the device, not in a container.
 
+*Erase* destroys an encrypted volume or wipes an encrypted disk so it can be used again.
+
 ## Keys and unlocking
 
 The server creates a random key per disk, stores it sealed with its secret key, and sends it to that one device when the agent reports the disk as locked. A recovery key is shown once when the disk is set up; `sudo cryptsetup open /dev/sdX1 name` accepts it without the server.

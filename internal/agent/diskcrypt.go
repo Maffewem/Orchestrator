@@ -272,19 +272,24 @@ func (a *Agent) diskUnlock(ctx context.Context, args map[string]string) (string,
 	return "", errors.New("this device has no encrypted disk with that ID")
 }
 
-// diskDelete locks a container-file volume and deletes its file. Whole disks are never deleted.
+// diskDelete locks an encrypted disk and destroys it: a container file is deleted, a disk or
+// partition is wiped so it can be used again.
 func (a *Agent) diskDelete(ctx context.Context, mp, confirm string) (string, error) {
 	if confirm != mp {
 		return "", errors.New("not confirmed: the confirmation must equal the folder")
 	}
 	for _, r := range loadEncrypted() {
-		if r.Mountpoint != mp || r.File == "" {
+		if r.Mountpoint != mp {
 			continue
 		}
 		if _, _, err := a.diskLock(ctx, mp); err != nil {
 			return "", err
 		}
-		if err := os.Remove(r.File); err != nil && !os.IsNotExist(err) {
+		if r.File == "" {
+			if _, err := diskRun(ctx, "", "wipefs", "-a", "/dev/disk/by-uuid/"+r.UUID); err != nil {
+				return "", err
+			}
+		} else if err := os.Remove(r.File); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
 		var keep []encryptedRecord
@@ -295,9 +300,9 @@ func (a *Agent) diskDelete(ctx context.Context, mp, confirm string) (string, err
 		}
 		setImmutable(ctx, mp, false)
 		os.Remove(mp)
-		return "Deleted the encrypted volume at " + mp, saveEncrypted(keep)
+		return "Erased the encrypted volume at " + mp, saveEncrypted(keep)
 	}
-	return "", fmt.Errorf("%s is not an encrypted volume that can be deleted", mp)
+	return "", fmt.Errorf("%s is not an encrypted volume", mp)
 }
 
 // diskLock unmounts and closes the encrypted disk at mp. ok is false when mp is not one.

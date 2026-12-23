@@ -110,3 +110,17 @@ func TestEncryptKeepsRoomAndFallsBackToAES(t *testing.T) {
 		t.Error(all)
 	}
 }
+
+func TestEraseEncryptedDiskWipesIt(t *testing.T) {
+	ran := fakeTools(t, nil)
+	mp := filepath.Join(t.TempDir(), "ssd")
+	if err := saveEncrypted([]encryptedRecord{{UUID: "11111111-2222-4333-8444-555555555555", Mountpoint: mp}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Agent{}).diskDelete(context.Background(), mp, mp); err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(*ran, "\n"); !strings.Contains(all, "wipefs -a /dev/disk/by-uuid/11111111-") || len(loadEncrypted()) != 0 {
+		t.Error(all)
+	}
+}

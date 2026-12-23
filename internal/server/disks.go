@@ -134,7 +134,7 @@ func (s *Server) handleDiskAction(w http.ResponseWriter, r *http.Request) {
 		if args["delete"] == "1" {
 			// Kept so the key can be forgotten once the volume is gone.
 			for _, e := range d.Host.Encrypted {
-				if e.Mountpoint == args["mountpoint"] && e.File {
+				if e.Mountpoint == args["mountpoint"] {
 					req["uuid"] = e.UUID
 				}
 			}

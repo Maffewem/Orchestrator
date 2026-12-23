@@ -16,7 +16,7 @@ import (
 // "diskkey:<LUKS uuid>". A key is only ever sent to the device it was made for.
 
 // unlockRetry is how long the server waits before asking a still-locked disk to unlock again.
-const unlockRetry = time.Minute
+const unlockRetry = 5 * time.Minute
 
 type diskKey struct {
 	DeviceID string `json:"device_id"`
@@ -104,7 +104,7 @@ func (s *Server) unlockDisks(ctx context.Context, d *store.Device, host api.Host
 			continue
 		}
 		s.unlockTried.Store(e.UUID, time.Now())
-		if _, err := s.store.CreateCommand(ctx, d.ID, api.ActionDiskUnlock, e.Mountpoint, map[string]string{"uuid": e.UUID}); err != nil {
+		if _, err := s.store.CreateCommand(ctx, d.ID, api.ActionDiskUnlock, e.Mountpoint, map[string]string{"uuid": e.UUID, "by": "automatic"}); err != nil {
 			s.log.Error("unlock disk", "device", d.Name, "err", err)
 		}
 	}

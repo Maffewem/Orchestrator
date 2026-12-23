@@ -695,6 +695,14 @@ export interface ReplicaInfo {
   pending?: boolean;
 }
 
+/** Variables a push added to the repository's example env file that have no value yet. */
+export interface NewEnv {
+  file: string;
+  sha: string;
+  message: string;
+  vars: { key: string; value?: string; hint?: string; secret?: boolean }[];
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -713,6 +721,7 @@ export interface Project {
   /** Host-level options in use (host folder mounts, host networking, Compose files); only admins can change them. */
   host_access?: string[];
   network_access?: string[];
+  new_env?: NewEnv;
 }
 
 export interface Event {
@@ -1771,6 +1780,8 @@ export const api = {
   cloudflareDiscover: () => request<CloudflareFound[]>("GET", "/api/cloudflare/discover"),
   cloudflareImport: (items: { kind: string; name: string }[]) =>
     request<{ kind: string; name: string; project?: string; error?: string }[]>("POST", "/api/cloudflare/import", { items }),
+  setProjectEnv: (id: string, set: Record<string, string>) => request<unknown>("PUT", `/api/projects/${id}/env`, { set }),
+  dismissNewEnv: (id: string, keys: string[]) => request<unknown>("POST", `/api/projects/${id}/env/dismiss`, { keys }),
   deployProject: (id: string, confirm = false) => request<Deployment>("POST", `/api/projects/${id}/deployments${confirm ? "?confirm=1" : ""}`),
   adopt: (deviceId: string, containers: { id: string; name?: string }[], dryRun: boolean) =>
     request<AdoptItem[]>("POST", `/api/devices/${deviceId}/adopt`, { containers, dry_run: dryRun }),

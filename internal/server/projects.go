@@ -45,10 +45,12 @@ type ProjectView struct {
 	// network trusts.
 	NetworkAccess []string `json:"network_access,omitempty"`
 	MainPending   bool     `json:"main_pending,omitempty"`
+	// NewEnv lists variables a push added to the example env file that have no value yet.
+	NewEnv *newEnv `json:"new_env,omitempty"`
 }
 
 func (s *Server) projectView(ctx context.Context, p *store.Project) (ProjectView, error) {
-	v := ProjectView{Project: p}
+	v := ProjectView{Project: p, NewEnv: s.newEnvOf(ctx, p)}
 	for _, h := range hostAccessOf(p.Source, p.Runtime) {
 		if !strings.HasPrefix(h, dedicatedAccessPrefix) {
 			v.HostAccess = append(v.HostAccess, h)
@@ -585,6 +587,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.syncProxy(context.WithoutCancel(r.Context()), p.DeviceID)
+	_ = s.store.SetSetting(r.Context(), settingEnvWatch+p.ID, "")
 	left := " (its container was left running)"
 	if p.Source.Type == store.SourceCloudflare {
 		left = " (what it deployed to Cloudflare was left in place)"
@@ -655,6 +658,10 @@ func (s *Server) deployWith(ctx context.Context, p *store.Project, commit *store
 	s.event(ctx, p.DeviceID, "info", "deployment.queued", msg)
 	if trigger != replicaTrigger && trigger != "migration" {
 		s.rollReplicas(ctx, p, d, commit, tweak)
+	}
+	// Retries and rollbacks redeploy older commits, which would turn the comparison backwards.
+	if trigger == store.TriggerPush || trigger == store.TriggerPoll || trigger == store.TriggerManual {
+		s.queueEnvCheck(p, d)
 	}
 	return d, nil
 }

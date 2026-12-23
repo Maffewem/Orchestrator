@@ -297,6 +297,7 @@ Admin endpoints need `Authorization: Bearer <admin token>`.
 | `GET /api/containers` | every container across all devices |
 | `GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/{id}` | projects |
 | `POST /api/devices/{id}/adopt` | read containers and create projects from them (`dry_run` previews) |
+| `PUT /api/projects/{id}/env`, `POST /api/projects/{id}/env/dismiss` | set or remove variables; stop reporting new ones that aren't needed |
 | `POST /api/projects/{id}/deployments` | deploy (GitHub projects use the branch head) |
 | `GET /api/deployments/{id}`, `POST /api/deployments/{id}/retry` | deployment with steps and logs |
 | `POST /api/devices/{id}/containers/{cid}/backup` | back up a container |
@@ -354,6 +355,12 @@ with HMAC-SHA256.
 New projects open in **Guided**: short steps that look inside the repository or image, name each port, check it against what already runs on the device, and end with a summary. **All options** shows every setting on one page with the same values, and you can switch at any time. Turn on **Settings → Appearance → Show technical details** to start there and to have logs, routine events and worker details open already.
 
 Restoring a worker's backup first saves a copy of its current data, so the restore can be undone from the Backups page. Only the latest copy of each worker is kept. A restore writes files over the current ones and never deletes any, so Undo brings back every file that was changed, but a file that existed only in the older backup stays.
+
+## New variables in a push
+
+If a repository has an example env file (`.env.example`, `.env.sample`, `.env.template`, `.env.dist` or `example.env`, in the project's build folder), each push, poll or manual deploy compares it with what it listed before. Variables that were added and have no value are shown in one entry per project on the Overview, in a card on the project page and in a line on the latest deployment, to operators and admins. Save a value, or choose **Not needed**, and it isn't reported again.
+
+The deployment is never held back. Only variables in the example file are seen, not ones that appear only in the code. A project's first deployment reports nothing, and rollbacks, retries and previews aren't checked. Cloudflare projects aren't covered.
 
 ## Host-level options are admin-only
 

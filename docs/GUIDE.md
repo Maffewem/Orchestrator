@@ -337,7 +337,9 @@ with HMAC-SHA256.
 
 **Keys.** *API & webhooks > API keys* creates a key (`orch_...`) with an expiry. It is shown once and stored only as a hash. Send it as `Authorization: Bearer <key>`. No key can use the key, webhook and user routes, which need a signed-in person. Use *Last used* to spot stale keys and revoke them in one click.
 
-A new key is **limited**. Under *It can*, pick *View only*, *Deploy* (deploy, roll back, start, stop and read logs) or *Choose permissions…* to tick exactly what it needs:
+*Create key* asks what the key is for. *Deploy a project* makes a key for one project, *See what's running* makes one that can only view, and *Something else* opens every option. A project's settings also have *Create deploy key*. The key is then shown with a command, or a GitHub Actions step, that uses it. For GitHub Actions, GitHub has to be able to reach the server.
+
+A new key is **limited**. Under *Something else*, *It can* offers *View only*, *Deploy* (deploy, roll back, start, stop and read logs) and *Choose permissions…*, where you tick exactly what it needs:
 
 | Permission | Allows |
 |---|---|

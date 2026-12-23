@@ -5,6 +5,7 @@ import { Link, Route, Routes, useNavigate, useParams } from "react-router";
 import {
   ArrowUpRight,
   CloudUpload,
+  KeyRound,
   Loader2,
   PackagePlus,
   Rocket,
@@ -41,6 +42,7 @@ import {
   SourceLabel,
   deploymentTitle,
 } from "./Projects";
+import { CreateKey, NewKey, type CreatedKey } from "../components/ApiKeys";
 import DomainsPanel from "../components/Domains";
 import PreviewsPanel from "../components/Previews";
 import TunnelPanel from "../components/ProjectTunnel";
@@ -760,6 +762,7 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
           }}
         />
       </Card>
+      {isAdmin && <DeployKeyCard p={p} />}
       {p.source.type !== "cloudflare" && <MigrateCard p={p} onDone={onSaved} />}
       {isAdmin && (
         <Card className="border-red-200">
@@ -801,6 +804,23 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
         </Card>
       )}
     </div>
+  );
+}
+
+/** Makes an API key that can only deploy this project. */
+function DeployKeyCard({ p }: { p: Project }) {
+  const [adding, setAdding] = useState(false);
+  const [made, setMade] = useState<CreatedKey | null>(null);
+  return (
+    <Card>
+      <CardHeader
+        title="Deploy key"
+        subtitle={<>An API key for GitHub Actions or a script that only works on this project. All keys are listed under <Link to="/api" className="underline">API & webhooks</Link>.</>}
+        action={<Button icon={<KeyRound className="size-4" />} onClick={() => setAdding(true)}>Create deploy key</Button>}
+      />
+      {adding && <CreateKey project={p} onClose={() => setAdding(false)} onDone={(k) => { setAdding(false); setMade(k); }} />}
+      {made && <NewKey made={made} onClose={() => setMade(null)} />}
+    </Card>
   );
 }
 

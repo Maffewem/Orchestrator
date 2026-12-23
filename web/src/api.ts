@@ -504,6 +504,14 @@ export interface Source {
   compose_file?: string;
 }
 
+export interface Protections {
+  /** A Docker network of its own, so other containers on the device can't reach it. */
+  own_network: boolean;
+  no_new_privileges: boolean;
+  /** Most processes and threads at once; 0 is no limit. */
+  pids_limit: number;
+}
+
 export interface Runtime {
   ports: string[];
   /** Host port that carries web traffic (tunnel, proxy, production URL); empty uses the first TCP port. */
@@ -520,6 +528,8 @@ export interface Runtime {
   volumes?: string[];
   labels?: Record<string, string>;
   network?: string;
+  /** What keeps the container apart from the device and other containers; absent on projects from before it existed. */
+  protections?: Protections | null;
   /** Own address on the device's network, so the worker can use ports the device holds (80, 443). */
   dedicated?: DedicatedIP | null;
   /** Own-address settings of other devices the worker runs on (replicas), by device id. */
@@ -800,11 +810,23 @@ export interface User {
   created_at: string;
 }
 
+export type KeyPermission = "view" | "logs" | "deploy" | "control" | "env" | "settings" | "backups";
+
+/** What a limited API key may do and where; an absent or empty list is no limit of that kind. */
+export interface KeyAccess {
+  permissions: KeyPermission[];
+  projects?: string[];
+  devices?: string[];
+  addresses?: string[];
+}
+
 export interface ApiKey {
   id: string;
   name: string;
   prefix: string;
-  role: Role;
+  /** "limited" when access says what the key may do. */
+  role: Role | "limited";
+  access?: KeyAccess;
   created_by: string;
   created_at: string;
   expires_at?: string;
@@ -834,7 +856,7 @@ export interface Delivery {
 }
 
 export interface OpenApiDoc {
-  paths: Record<string, Record<string, { "x-required-role": Role; "x-api-key-access": boolean }>>;
+  paths: Record<string, Record<string, { "x-required-role": Role; "x-api-key-access": boolean; "x-permission"?: string }>>;
 }
 
 export interface DnsRecord {
@@ -1676,7 +1698,8 @@ export const api = {
   createUser: (u: { username: string; password: string; role: Role }) => request<User>("POST", "/api/users", u),
   updateUser: (id: string, u: { role?: Role; password?: string; disabled?: boolean }) => request<User>("PATCH", `/api/users/${id}`, u),
   apiKeys: () => request<ApiKey[]>("GET", "/api/api-keys"),
-  createApiKey: (k: { name: string; role: Role; expiry_days: number }) => request<{ key: ApiKey; token: string }>("POST", "/api/api-keys", k),
+  createApiKey: (k: { name: string; role?: Role; access?: KeyAccess; expiry_days: number }) => request<{ key: ApiKey; token: string }>("POST", "/api/api-keys", k),
+  updateApiKey: (id: string, k: { name?: string; role?: Role; access?: KeyAccess }) => request<ApiKey>("PATCH", `/api/api-keys/${id}`, k),
   deleteApiKey: (id: string) => request<void>("DELETE", `/api/api-keys/${id}`),
   webhooks: () => request<Webhook[]>("GET", "/api/webhooks"),
   createWebhook: (w: { name: string; url: string; events: string[] }) => request<{ webhook: Webhook; secret: string }>("POST", "/api/webhooks", w),

@@ -53,6 +53,16 @@ func (s *Server) handleSetProjectEnv(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	// Variables can decide what a program runs (NODE_OPTIONS, LD_PRELOAD) and fill in the paths of a
+	// Compose file, so for an app with access to the device they are as sensitive as its image.
+	if !mayUseHostAccess(r) && controlsHost(p) {
+		writeError(w, http.StatusForbidden, errHostAppAdmin)
+		return
+	}
+	if req.Redeploy && !keyAllows(r, store.PermDeploy) {
+		writeError(w, http.StatusForbidden, "this API key may change variables but not deploy; leave out redeploy or add the deploy permission")
+		return
+	}
 	if len(req.Set)+len(req.Unset) == 0 {
 		writeError(w, http.StatusBadRequest, "give variables to set or unset")
 		return

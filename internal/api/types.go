@@ -156,6 +156,7 @@ const (
 	CapThermal          = "thermal"            // fan control and thermal protection (thermal.go)
 	CapDisks            = "disks"              // disk.list/format/partition/mount/unmount and share.mount/unmount
 	CapLimits           = "limits"             // container.update, and DeploySpec.MaxRetries / MemoryMB
+	CapProtections      = "protections"        // DeploySpec.Protections: own network, no-new-privileges and a process limit
 	CapWorkspace        = "workspace"          // DeploySpec.CPUs and Privileged, and private orch-ws-* networks (AI workspaces)
 	CapImages           = "images"             // image.flash, boot.get and boot.set (gold images, Raspberry Pi boot order)
 	CapFence            = "fence"              // refuses servers whose epoch is lower than one it has seen, and reports them
@@ -746,6 +747,8 @@ type DeploySpec struct {
 	CPUs float64 `json:"cpus,omitempty"`
 	// Privileged runs the container in Docker's privileged mode. Only administrators can ask for it.
 	Privileged bool `json:"privileged,omitempty"`
+	// Protections limit what the container could do if it were taken over; nil means Docker's defaults.
+	Protections *Protections `json:"protections,omitempty"`
 	// Build, when set, builds Image on the device instead of pulling it.
 	Build *BuildSpec `json:"build,omitempty"`
 	// Labels are added to the container.
@@ -771,6 +774,21 @@ type DeploySpec struct {
 	// plane builds and uploads it itself; no agent or device is involved and Service is the project name.
 	Cloudflare *CloudflareSpec `json:"cloudflare,omitempty"`
 }
+
+// Protections limit what a container could do to the rest of the device if it were taken over.
+type Protections struct {
+	// OwnNetwork puts the container on a bridge network of its own instead of the default bridge every
+	// other container shares. It has no effect with a named, host or dedicated network.
+	OwnNetwork bool `json:"own_network"`
+	// NoNewPrivileges stops programs in the container gaining privileges (setuid programs such as sudo).
+	NoNewPrivileges bool `json:"no_new_privileges"`
+	// PidsLimit caps the processes and threads in the container; 0 means no limit.
+	PidsLimit int `json:"pids_limit,omitempty"`
+}
+
+// DefaultPidsLimit is the process limit new projects get: far above what ordinary apps use, and
+// low enough that a runaway one can't exhaust the device's process table.
+const DefaultPidsLimit = 1024
 
 // Cloudflare deploy kinds.
 const (

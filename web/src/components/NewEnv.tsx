@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, type Project } from "../api";
-import { listNames } from "../attention";
+import { listNames, mayEditEnv } from "../attention";
 import { useCan } from "./auth";
 import { Button, Card, CardHeader, ErrorNote, inputClass, SecretInput } from "./ui";
 
 /** Variables a push added that have no value yet, with a box for each. One card however many there are. */
 export function NewEnvCard({ p }: { p: Project }) {
-  const canOperate = useCan("operator");
+  const isAdmin = useCan("admin");
+  const canEdit = useCan("operator") && mayEditEnv(p, isAdmin);
   // Only what the person has typed; everything else shows the example's default.
   const [typed, setTyped] = useState<Record<string, string>>({});
   // Saved or dismissed here: hidden straight away, not at the next refresh.
@@ -16,7 +17,7 @@ export function NewEnvCard({ p }: { p: Project }) {
   const [error, setError] = useState<string | null>(null);
   const info = p.new_env;
   const vars = info?.vars.filter((v) => !done.includes(`${info.sha}:${v.key}`)) ?? [];
-  if (!info || !canOperate || !vars.length) return null;
+  if (!info || !canEdit || !vars.length) return null;
 
   const valueOf = (v: (typeof vars)[number]) => typed[v.key] ?? v.value ?? "";
   const filled = vars.filter((v) => valueOf(v) !== "");
@@ -76,9 +77,10 @@ export function NewEnvCard({ p }: { p: Project }) {
 
 /** The same news on the latest deployment, in one line. */
 export function NewEnvNote({ p }: { p: Project }) {
-  const canOperate = useCan("operator");
+  const isAdmin = useCan("admin");
+  const canEdit = useCan("operator") && mayEditEnv(p, isAdmin);
   const vars = p.new_env?.vars;
-  if (!canOperate || !vars?.length) return null;
+  if (!canEdit || !vars?.length) return null;
   return (
     <div className="mt-4 flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
       <p className="break-words">

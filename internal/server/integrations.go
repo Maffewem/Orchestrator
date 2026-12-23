@@ -49,6 +49,8 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		Name       string `json:"name"`
 		Role       string `json:"role"`
 		ExpiryDays int    `json:"expiry_days"` // 0 = never
+		// Access makes a limited key; Role is then not used.
+		Access *store.KeyAccess `json:"access"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -58,8 +60,14 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "give the key a name of up to 60 characters")
 		return
 	}
-	if store.RoleRank(req.Role) == 0 {
-		writeError(w, http.StatusBadRequest, "role must be viewer, operator or admin")
+	if req.Access != nil {
+		if err := s.cleanKeyAccess(r.Context(), req.Access); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Role = store.RoleLimited
+	} else if store.RoleRank(req.Role) == 0 {
+		writeError(w, http.StatusBadRequest, "role must be viewer, operator or admin, or give access for a limited key")
 		return
 	}
 	if req.ExpiryDays < 0 || req.ExpiryDays > 3650 {
@@ -70,13 +78,68 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if req.ExpiryDays > 0 {
 		exp = time.Now().Add(time.Duration(req.ExpiryDays) * 24 * time.Hour)
 	}
-	k, plain, err := s.store.CreateAPIKey(r.Context(), req.Name, req.Role, identityFrom(r).Name, exp)
+	k, plain, err := s.store.CreateAPIKey(r.Context(), req.Name, req.Role, identityFrom(r).Name, exp, req.Access)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
 	s.event(r.Context(), "", "info", "apikey.created", fmt.Sprintf("%s created API key %q (%s)", identityFrom(r).Name, k.Name, k.Role))
 	writeJSON(w, http.StatusCreated, map[string]any{"key": k, "token": plain})
+}
+
+// handleUpdateAPIKey renames a key or changes what it may do. The key itself keeps working.
+func (s *Server) handleUpdateAPIKey(w http.ResponseWriter, r *http.Request) {
+	k, err := s.store.GetAPIKey(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && k.Role == store.RoleWorkspace) {
+		writeError(w, http.StatusNotFound, "no such key")
+		return
+	} else if err != nil {
+		s.internal(w, err)
+		return
+	}
+	var req struct {
+		Name   *string          `json:"name"`
+		Role   string           `json:"role"`   // a whole role: removes the limits
+		Access *store.KeyAccess `json:"access"` // limits: replaces the role
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	name, role, access := k.Name, k.Role, k.Access
+	if req.Name != nil {
+		if name = strings.TrimSpace(*req.Name); name == "" || len(name) > 60 {
+			writeError(w, http.StatusBadRequest, "give the key a name of up to 60 characters")
+			return
+		}
+	}
+	switch {
+	case req.Access != nil && req.Role != "":
+		writeError(w, http.StatusBadRequest, "give a role or access, not both")
+		return
+	case req.Access != nil:
+		if err := s.cleanKeyAccess(r.Context(), req.Access); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		role, access = store.RoleLimited, req.Access
+	case req.Role != "":
+		if store.RoleRank(req.Role) == 0 {
+			writeError(w, http.StatusBadRequest, "role must be viewer, operator or admin")
+			return
+		}
+		role, access = req.Role, nil
+	}
+	if err := s.store.UpdateAPIKey(r.Context(), k.ID, name, role, access); err != nil {
+		s.internal(w, err)
+		return
+	}
+	k, err = s.store.GetAPIKey(r.Context(), k.ID)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	s.event(r.Context(), "", "warning", "apikey.changed", fmt.Sprintf("%s changed API key %q (%s)", identityFrom(r).Name, k.Name, k.Role))
+	writeJSON(w, http.StatusOK, k)
 }
 
 func (s *Server) handleDeleteAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -421,6 +484,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			"summary":          method + " " + path,
 			"x-required-role":  ri.Role,
 			"x-api-key-access": !keyForbidden(ri.Pattern),
+			"x-permission":     limitedRoutes[ri.Pattern].perm, // what a limited key needs; empty means it can't
 			"responses":        map[string]any{"200": map[string]string{"description": "Success"}, "401": map[string]string{"description": "Missing or invalid token"}, "403": map[string]string{"description": "The role is too low"}},
 		}
 		if len(params) > 0 {

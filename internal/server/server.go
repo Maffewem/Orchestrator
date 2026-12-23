@@ -518,6 +518,7 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/settings/join-token/rotate", s.handleRotateJoinToken)
 	admin("GET /api/api-keys", s.handleListAPIKeys)
 	admin("POST /api/api-keys", s.handleCreateAPIKey)
+	admin("PATCH /api/api-keys/{id}", s.handleUpdateAPIKey)
 	admin("DELETE /api/api-keys/{id}", s.handleDeleteAPIKey)
 	admin("GET /api/webhooks", s.handleListWebhooks)
 	admin("POST /api/webhooks", s.handleCreateWebhook)

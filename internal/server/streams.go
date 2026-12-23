@@ -342,6 +342,10 @@ func (s *Server) handleOpenStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "that device has no such container")
 		return
 	}
+	if !mayUseHostAccess(r) && ownContainer(target.Name, target.Volumes) {
+		writeError(w, http.StatusForbidden, errOwnContainer)
+		return
+	}
 	if req.Kind == api.StreamShell && (d.Offline || time.Since(d.LastSeen) > s.offlineAfter()) {
 		writeError(w, http.StatusConflict, d.Name+" is offline")
 		return
@@ -446,6 +450,9 @@ func (s *Server) handleStreamInput(w http.ResponseWriter, r *http.Request) {
 		for _, l := range st.auditInput(in.Data) {
 			s.event(r.Context(), st.deviceID, "info", "shell.input", fmt.Sprintf("%s ran %s: %s", st.user, st.where(), l))
 		}
+	}
+	if in.Cols > 0 && in.Rows > 0 {
+		in.Cols, in.Rows = min(in.Cols, 500), min(in.Rows, 200) // the same limits as on opening
 	}
 	if in.Cols > 0 && in.Rows > 0 && (in.Cols != st.cols || in.Rows != st.rows) {
 		st.cols, st.rows, st.resized = in.Cols, in.Rows, true

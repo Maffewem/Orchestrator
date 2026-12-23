@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -11,7 +13,8 @@ import (
 // KeyPrefix starts every API key, so a key is recognised before any lookup.
 const KeyPrefix = "orch_"
 
-// APIKey is a long-lived credential for scripts and integrations. It acts with one role.
+// APIKey is a long-lived credential for scripts and integrations. It acts with one role, or with
+// its own limits.
 type APIKey struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
@@ -21,15 +24,55 @@ type APIKey struct {
 	CreatedAt time.Time  `json:"created_at"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	LastUsed  *time.Time `json:"last_used,omitempty"`
+	// Access limits a key with RoleLimited; nil for a key that acts with a whole role.
+	Access *KeyAccess `json:"access,omitempty"`
 }
 
-const apiKeyCols = `id, name, prefix, role, created_by, created_at, expires_at, last_used`
+// RoleLimited is the role stored on a key that has its own permissions. It is deliberately not a
+// role RoleRank knows, so a server from before limited keys existed refuses such a key instead of
+// giving it a whole role.
+const RoleLimited = "limited"
+
+// Permissions a limited key can have.
+const (
+	PermView     = "view"     // read projects, deployments, devices and metrics; variables show names only
+	PermLogs     = "logs"     // follow container logs
+	PermDeploy   = "deploy"   // deploy, retry and roll back
+	PermControl  = "control"  // start, stop and restart
+	PermEnv      = "env"      // read and change environment variables
+	PermSettings = "settings" // create and change projects, domains and previews
+	PermBackups  = "backups"  // make, download, restore and delete backups
+)
+
+// KeyPermissions lists every permission a limited key can have.
+var KeyPermissions = []string{PermView, PermLogs, PermDeploy, PermControl, PermEnv, PermSettings, PermBackups}
+
+// KeyAccess is what a limited key may do and where. An empty list of projects, devices or
+// addresses means no limit of that kind.
+type KeyAccess struct {
+	Permissions []string `json:"permissions"`
+	Projects    []string `json:"projects,omitempty"`  // project ids
+	Devices     []string `json:"devices,omitempty"`   // device ids
+	Addresses   []string `json:"addresses,omitempty"` // IP addresses or ranges the key works from
+}
+
+// Can reports whether the key has a permission.
+func (a *KeyAccess) Can(perm string) bool { return slices.Contains(a.Permissions, perm) }
+
+const apiKeyCols = `id, name, prefix, role, created_by, created_at, expires_at, last_used, access`
 
 func scanKey(r interface{ Scan(...any) error }) (*APIKey, error) {
 	var k APIKey
 	var created, exp, used int64
-	if err := r.Scan(&k.ID, &k.Name, &k.Prefix, &k.Role, &k.CreatedBy, &created, &exp, &used); err != nil {
+	var access string
+	if err := r.Scan(&k.ID, &k.Name, &k.Prefix, &k.Role, &k.CreatedBy, &created, &exp, &used, &access); err != nil {
 		return nil, err
+	}
+	if k.Role == RoleLimited {
+		k.Access = &KeyAccess{} // unreadable limits must mean no access, never full access
+		if err := json.Unmarshal([]byte(access), k.Access); err != nil {
+			k.Access = &KeyAccess{Permissions: []string{}}
+		}
 	}
 	k.CreatedAt = time.Unix(created, 0).UTC()
 	if exp > 0 {
@@ -44,17 +87,25 @@ func scanKey(r interface{ Scan(...any) error }) (*APIKey, error) {
 }
 
 // CreateAPIKey stores a key by its hash and returns it with the one-time plaintext.
-func (s *Store) CreateAPIKey(ctx context.Context, name, role, createdBy string, expires time.Time) (*APIKey, string, error) {
+func (s *Store) CreateAPIKey(ctx context.Context, name, role, createdBy string, expires time.Time, access *KeyAccess) (*APIKey, string, error) {
 	plain := KeyPrefix + NewToken()
-	k := &APIKey{ID: newID("key_"), Name: name, Prefix: plain[:len(KeyPrefix)+6], Role: role, CreatedBy: createdBy, CreatedAt: time.Now().UTC().Truncate(time.Second)}
+	k := &APIKey{ID: newID("key_"), Name: name, Prefix: plain[:len(KeyPrefix)+6], Role: role, CreatedBy: createdBy, CreatedAt: time.Now().UTC().Truncate(time.Second), Access: access}
+	limits := ""
+	if access != nil {
+		b, err := json.Marshal(access)
+		if err != nil {
+			return nil, "", err
+		}
+		limits = string(b)
+	}
 	var exp int64
 	if !expires.IsZero() {
 		exp = expires.Unix()
 		t := time.Unix(exp, 0).UTC()
 		k.ExpiresAt = &t
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys(id, name, prefix, role, created_by, created_at, expires_at, last_used, token_hash) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-		k.ID, k.Name, k.Prefix, k.Role, k.CreatedBy, k.CreatedAt.Unix(), exp, HashToken(plain))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys(id, name, prefix, role, created_by, created_at, expires_at, last_used, token_hash, access) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+		k.ID, k.Name, k.Prefix, k.Role, k.CreatedBy, k.CreatedAt.Unix(), exp, HashToken(plain), limits)
 	if err != nil {
 		return nil, "", err
 	}
@@ -100,6 +151,26 @@ func (s *Store) GetAPIKey(ctx context.Context, id string) (*APIKey, error) {
 		return nil, ErrNotFound
 	}
 	return k, err
+}
+
+// UpdateAPIKey changes a key's name and what it may do. The key itself stays the same.
+func (s *Store) UpdateAPIKey(ctx context.Context, id, name, role string, access *KeyAccess) error {
+	limits := ""
+	if access != nil {
+		b, err := json.Marshal(access)
+		if err != nil {
+			return err
+		}
+		role, limits = RoleLimited, string(b)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE api_keys SET name = ?, role = ?, access = ? WHERE id = ?`, name, role, limits, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) DeleteAPIKey(ctx context.Context, id string) error {

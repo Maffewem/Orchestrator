@@ -436,5 +436,5 @@ func (s *Store) ListAIAudit(ctx context.Context, workspaceID string, limit int) 
 
 // CreateWorkspaceKey stores an API key that may only be used by an AI workspace (see RoleWorkspace).
 func (s *Store) CreateWorkspaceKey(ctx context.Context, name, createdBy string) (*APIKey, string, error) {
-	return s.CreateAPIKey(ctx, name, RoleWorkspace, createdBy, time.Time{})
+	return s.CreateAPIKey(ctx, name, RoleWorkspace, createdBy, time.Time{}, nil)
 }

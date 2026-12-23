@@ -682,8 +682,7 @@ func (d *Docker) ensureNetwork(ctx context.Context, name string, logf func(strin
 			return nil
 		}
 	}
-	body := map[string]any{"Name": name, "Driver": "bridge", "Labels": map[string]string{"orchestrator.managed": "1"}}
-	if err := d.call(ctx, http.MethodPost, "/networks/create", nil, body, nil); err != nil {
+	if err := d.createBridge(ctx, name); err != nil {
 		return fmt.Errorf("the Docker network %q doesn't exist on this device and couldn't be created: %w", name, err)
 	}
 	logf(fmt.Sprintf("Docker network %q didn't exist on this device, so it was created. Other containers that shared it on the old device are not attached to it.", name))

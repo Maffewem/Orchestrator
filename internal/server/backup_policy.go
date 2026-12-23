@@ -177,9 +177,15 @@ func (s *Server) handleSetBackupPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	known := false
+	known, own := false, false
 	for _, c := range d.Containers {
-		known = known || c.Name == name
+		if c.Name == name {
+			known, own = true, ownContainer(c.Name, c.Volumes)
+		}
+	}
+	if own && !mayUseHostAccess(r) {
+		writeError(w, http.StatusForbidden, errOwnContainer)
+		return
 	}
 	if !known {
 		writeError(w, http.StatusBadRequest, "no worker with that name on this device")

@@ -5,6 +5,7 @@ import { Link, Route, Routes, useNavigate, useParams } from "react-router";
 import {
   ArrowUpRight,
   CloudUpload,
+  KeyRound,
   Loader2,
   PackagePlus,
   Rocket,
@@ -41,6 +42,7 @@ import {
   SourceLabel,
   deploymentTitle,
 } from "./Projects";
+import { CreateKey, NewKey, type CreatedKey } from "../components/ApiKeys";
 import { NewEnvCard } from "../components/NewEnv";
 import DomainsPanel from "../components/Domains";
 import PreviewsPanel from "../components/Previews";
@@ -331,7 +333,7 @@ export default function ProjectPage() {
         <div className="mb-4">
           <WarnNote>
             This project uses options that give its containers control of the device: {p.host_access.join("; ")}. It keeps
-            running, but only an administrator can change these. You can still deploy, restart, roll back and edit environment variables.
+            running, but only an administrator can change these or what the project runs, including its variables. You can still deploy, restart and roll back.
           </WarnNote>
         </div>
       )}
@@ -740,6 +742,7 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
             if (diff(was.dedicated, now.dedicated) || diff(was.copy_addresses, now.copy_addresses)) what.push("own address");
             if (diff(was.ports, now.ports)) what.push("ports");
             if (diff(was.env, now.env)) what.push("environment");
+            if (diff(was.network || "", now.network || "") || (was.protections && diff(was.protections, now.protections))) what.push("container protections");
             if (diff(input.source, p.source)) what.push("source");
             const changed = diff(input.runtime, p.runtime) || diff(input.source, p.source);
             if (changed) setNeedsDeploy(true);
@@ -761,6 +764,7 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
           }}
         />
       </Card>
+      {isAdmin && <DeployKeyCard p={p} />}
       {p.source.type !== "cloudflare" && <MigrateCard p={p} onDone={onSaved} />}
       {isAdmin && (
         <Card className="border-red-200">
@@ -802,6 +806,23 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
         </Card>
       )}
     </div>
+  );
+}
+
+/** Makes an API key that can only deploy this project. */
+function DeployKeyCard({ p }: { p: Project }) {
+  const [adding, setAdding] = useState(false);
+  const [made, setMade] = useState<CreatedKey | null>(null);
+  return (
+    <Card>
+      <CardHeader
+        title="Deploy key"
+        subtitle={<>An API key for GitHub Actions or a script that only works on this project. All keys are listed under <Link to="/api" className="underline">API & webhooks</Link>.</>}
+        action={<Button icon={<KeyRound className="size-4" />} onClick={() => setAdding(true)}>Create deploy key</Button>}
+      />
+      {adding && <CreateKey project={p} onClose={() => setAdding(false)} onDone={(k) => { setAdding(false); setMade(k); }} />}
+      {made && <NewKey made={made} onClose={() => setMade(null)} />}
+    </Card>
   );
 }
 

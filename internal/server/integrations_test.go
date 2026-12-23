@@ -62,7 +62,7 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatalf("unknown key: %d", code)
 	}
 	// An expired key is refused.
-	_, tok, _ := h.st.CreateAPIKey(t.Context(), "old", "viewer", "t", time.Now().Add(-time.Hour))
+	_, tok, _ := h.st.CreateAPIKey(t.Context(), "old", "viewer", "t", time.Now().Add(-time.Hour), nil)
 	if code := h.do("GET", "/api/devices", tok, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("expired key: %d", code)
 	}

@@ -421,6 +421,12 @@ func (s *Server) handleSetPreviewSettings(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, "only administrators can turn on previews for Cloudflare projects, because their builds run on the Orchestrator server itself")
 		return
 	}
+	// A preview runs a pull request's code with the project's mounts, so on an app with access to
+	// the device turning previews on is an administrator's decision too.
+	if req.Enabled && controlsHost(p) && !s.previewSettings(r.Context(), p.ID).Enabled && !mayUseHostAccess(r) {
+		writeError(w, http.StatusForbidden, "only administrators can turn on previews for this project, because every pull request would run with its access to the device")
+		return
+	}
 	if req.Enabled && p.Source.Type == store.SourceGitHub {
 		d, err := s.store.GetDevice(r.Context(), p.DeviceID)
 		if err != nil {
@@ -488,6 +494,10 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if err != nil {
 		s.internal(w, err)
+		return
+	}
+	if !mayUseHostAccess(r) && controlsHost(p) && !ranWithHostAccess(old) {
+		writeError(w, http.StatusForbidden, errHostRedeploy)
 		return
 	}
 	if p.Source.Type == store.SourceCloudflare {

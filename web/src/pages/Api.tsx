@@ -1,18 +1,13 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Plug, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
-import { api, type ApiKey, type Delivery, type OpenApiDoc, type Role, type Webhook } from "../api";
+import { KeyRound, Pencil, Plug, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
+import { api, type ApiKey, type Delivery, type OpenApiDoc, type Webhook } from "../api";
+import { CreateKey, KeyForm, NewKey, permissions, whatFor, where, type CreatedKey } from "../components/ApiKeys";
 import { useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CardHeader, CodeBlock, CopyButton, ErrorNote, Field, Loading, Modal, PageHeader, Table, Td, Toggle, inputClass } from "../components/ui";
 import { confirmDialog } from "../components/dialogs";
 import { ago, usePoll } from "../lib";
 
 type Tab = "keys" | "webhooks" | "reference";
-
-const roleHelp: Record<Role, string> = {
-  viewer: "Read-only.",
-  operator: "Deploy, restart, back up, manage domains and projects.",
-  admin: "Everything except managing keys, webhooks and accounts.",
-};
 
 // Event groups offered when adding a webhook; each entry is a pattern the server matches.
 const eventGroups: { label: string; hint: string; events: string[] }[] = [
@@ -71,7 +66,8 @@ function Keys() {
   const keys = usePoll(api.apiKeys, 0);
   const { error, act } = useAct(keys.reload);
   const [adding, setAdding] = useState(false);
-  const [shown, setShown] = useState<string | null>(null);
+  const [editing, setEditing] = useState<ApiKey | null>(null);
+  const [shown, setShown] = useState<CreatedKey | null>(null);
   if (!keys.data) return keys.error ? <ErrorNote>{keys.error}</ErrorNote> : <Loading />;
   return (
     <>
@@ -79,20 +75,30 @@ function Keys() {
       <Card>
         <CardHeader
           title="API keys"
-          subtitle="Send a key as Authorization: Bearer <key>. A key acts with its role, but can never manage keys, webhooks or accounts."
+          subtitle="Send a key as Authorization: Bearer <key>. Limit each key to what it needs. No key can manage keys, webhooks or accounts."
           action={<Button variant="primary" icon={<KeyRound className="size-4" />} onClick={() => setAdding(true)}>Create key</Button>}
         />
-        <Table head={["Name", "Key", "Role", "Last used", "Expires", ""]}>
+        <Table head={["Name", "Key", "Access", "Last used", "Expires", ""]}>
           {keys.data.map((k: ApiKey) => (
             <tr key={k.id}>
               <Td><span className="font-medium">{k.name}</span><div className="text-xs text-neutral-500">by {k.created_by}, {ago(k.created_at)}</div></Td>
               <Td className="font-mono text-xs">{k.prefix}…</Td>
-              <Td><Badge tone={k.role === "admin" ? "warn" : "neutral"}>{k.role}</Badge></Td>
+              <Td>
+                {k.access ? (
+                  <>
+                    <span className="text-sm">{whatFor(k.access)}</span>
+                    <div className="text-xs text-neutral-500">{where(k.access)}</div>
+                  </>
+                ) : <Badge tone={k.role === "admin" ? "warn" : "neutral"}>{k.role}</Badge>}
+              </Td>
               <Td className="text-neutral-500">{k.last_used ? ago(k.last_used) : "never"}</Td>
               <Td className="text-neutral-500">{k.expires_at ? new Date(k.expires_at).toLocaleDateString() : "never"}</Td>
               <Td className="text-right">
+                <div className="flex justify-end gap-1">
+                <Button aria-label={`Edit ${k.name}`} icon={<Pencil className="size-4" />} onClick={() => setEditing(k)} />
                 <Button variant="danger" aria-label={`Revoke ${k.name}`} icon={<Trash2 className="size-4" />}
                   onClick={async () => (await confirmDialog({ title: `Revoke ${k.name}?`, message: "Anything using this key stops working immediately.", confirmLabel: "Revoke", danger: true })) && act(() => api.deleteApiKey(k.id))} />
+                </div>
               </Td>
             </tr>
           ))}
@@ -100,60 +106,11 @@ function Keys() {
         {keys.data.length === 0 && <p className="p-5 text-sm text-neutral-500">No keys yet.</p>}
       </Card>
       {adding && (
-        <AddKey onClose={() => setAdding(false)} onDone={(token) => { setAdding(false); setShown(token); keys.reload(); }} />
+        <CreateKey onClose={() => setAdding(false)} onDone={(k) => { setAdding(false); setShown(k); keys.reload(); }} />
       )}
-      {shown && <Secret title="Your new API key" value={shown} note="This is the only time the key is shown. Store it somewhere safe." onClose={() => setShown(null)} />}
+      {editing && <KeyForm initial={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); keys.reload(); }} />}
+      {shown && <NewKey made={shown} onClose={() => setShown(null)} />}
     </>
-  );
-}
-
-function AddKey({ onClose, onDone }: { onClose: () => void; onDone: (token: string) => void }) {
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<Role>("viewer");
-  const [days, setDays] = useState(90);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal title="Create API key" onClose={onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            onDone((await api.createApiKey({ name, role, expiry_days: days })).token);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
-            setBusy(false);
-          }
-        }}
-      >
-        <Field label="Name" hint="What will use it, such as GitHub Actions or Home Assistant.">
-          <input className={inputClass} autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Role" hint={roleHelp[role]}>
-          <select className={inputClass} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="viewer">Viewer</option>
-            <option value="operator">Operator</option>
-            <option value="admin">Admin</option>
-          </select>
-        </Field>
-        <Field label="Expires" hint="Short-lived keys limit the damage of a leak.">
-          <select className={inputClass} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            <option value={30}>In 30 days</option>
-            <option value={90}>In 90 days</option>
-            <option value={365}>In a year</option>
-            <option value={0}>Never</option>
-          </select>
-        </Field>
-        {error && <ErrorNote>{error}</ErrorNote>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} disabled={!name.trim()}>Create key</Button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -301,7 +258,7 @@ function Reference() {
   if (!doc) return <Loading />;
   const base = window.location.origin;
   const rows = Object.entries(doc.paths)
-    .flatMap(([path, ms]) => Object.entries(ms).map(([m, op]) => ({ path, method: m.toUpperCase(), role: op["x-required-role"], key: op["x-api-key-access"] })))
+    .flatMap(([path, ms]) => Object.entries(ms).map(([m, op]) => ({ path, method: m.toUpperCase(), role: op["x-required-role"], key: op["x-api-key-access"], perm: op["x-permission"] })))
     .filter((r) => !q || (r.method + " " + r.path).toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="space-y-4">
@@ -314,13 +271,14 @@ function Reference() {
       </Card>
       <Card>
         <CardHeader title={<span className="inline-flex items-center gap-2"><Plug className="size-4" /> Routes</span>} action={<input className={inputClass + " w-56"} placeholder="Filter" aria-label="Filter routes" value={q} onChange={(e) => setQ(e.target.value)} />} />
-        <Table head={["Method", "Path", "Role", "API key"]} compact>
+        <Table head={["Method", "Path", "Role", "API key", "Limited key needs"]} compact>
           {rows.map((r) => (
             <tr key={r.method + r.path}>
               <Td className="font-mono text-xs">{r.method}</Td>
               <Td className="font-mono text-xs">{r.path}</Td>
               <Td><Badge tone={r.role === "admin" ? "warn" : "neutral"}>{r.role}</Badge></Td>
               <Td className="text-neutral-500">{r.key ? "yes" : "no"}</Td>
+              <Td className="text-neutral-500">{permissions.find((p) => p.id === r.perm)?.label ?? "not available"}</Td>
             </tr>
           ))}
         </Table>

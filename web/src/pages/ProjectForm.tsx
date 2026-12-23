@@ -8,6 +8,7 @@ import { Button, ChipInput, ErrorNote, Field, Toggle, inputClass } from "../comp
 import { cx, usePoll } from "../lib";
 import { useCan } from "../components/auth";
 import { confirmDialog } from "../components/dialogs";
+import ContainerProtections, { legacyProtections, newProtections } from "../components/ContainerProtections";
 import VolumeWizard, { VolumeList } from "../components/VolumeWizard";
 import GuidedProject, { type Autofill } from "../components/GuidedProject";
 import type { PortNames } from "../ports";
@@ -84,13 +85,15 @@ export default function ProjectForm({
   const [restart, setRestart] = useState(initial ? initial.runtime.restart || "unless-stopped" : "on-failure");
   const [maxRetries, setMaxRetries] = useState(String(initial ? (initial.runtime.max_retries ?? 0) : 5));
   const [memoryMB, setMemoryMB] = useState(String(initial?.runtime.memory_mb ?? 0));
+  const [network, setNetwork] = useState(initial?.runtime.network ?? "");
+  const [protections, setProtections] = useState(initial ? (initial.runtime.protections ?? legacyProtections) : newProtections);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Unsaved edits are reported so a page can ask before throwing them away.
   const [volWizard, setVolWizard] = useState(false);
   const [volRaw, setVolRaw] = useState(false);
-  const snapshot = JSON.stringify([name, deviceId, source, ports, portNames, webPort, dedicated, copyAddrs, env, volumes, restart, maxRetries, memoryMB]);
+  const snapshot = JSON.stringify([name, deviceId, source, ports, portNames, webPort, dedicated, copyAddrs, env, volumes, restart, maxRetries, memoryMB, network, protections]);
   const baseline = useRef(snapshot);
   const report = useRef(onDirty);
   report.current = onDirty;
@@ -135,6 +138,8 @@ export default function ProjectForm({
       (source.compose ?? "") !== (initial.source.compose ?? "") ||
       (source.repo ?? "") !== (initial.source.repo ?? "") ||
       (source.compose_file ?? "") !== (initial.source.compose_file ?? ""));
+  // An app with access to the device: what it runs is an administrator's decision as well.
+  const runsLocked = !isAdmin && !!initial?.host_access?.length;
   const hostBlocked = !isAdmin && (addsHostMount || composeChanged);
 
   // New projects start with the guided steps; the All options page edits the same values.
@@ -198,7 +203,7 @@ export default function ProjectForm({
         }
       }
       await onSubmit(
-        { name: name.trim(), device_id: isCF ? "" : device, source: src, runtime: { ports: noRuntime ? [] : lines(ports), port_names: portNames, web_port: noRuntime ? "" : webPort.trim(), dedicated: isCF || source.type === "compose" ? null : dedicated, copy_addresses: isCF || source.type === "compose" || Object.keys(copyAddrs).length === 0 ? undefined : copyAddrs, env: normalizeEnv(env), restart, max_retries: restart === "on-failure" ? Math.max(0, Math.floor(Number(maxRetries)) || 0) : 0, memory_mb: Math.max(0, Math.floor(Number(memoryMB)) || 0), volumes: noRuntime ? [] : lines(volumes) } },
+        { name: name.trim(), device_id: isCF ? "" : device, source: src, runtime: { ports: noRuntime ? [] : lines(ports), port_names: portNames, web_port: noRuntime ? "" : webPort.trim(), dedicated: isCF || source.type === "compose" ? null : dedicated, copy_addresses: isCF || source.type === "compose" || Object.keys(copyAddrs).length === 0 ? undefined : copyAddrs, env: normalizeEnv(env), restart, max_retries: restart === "on-failure" ? Math.max(0, Math.floor(Number(maxRetries)) || 0) : 0, memory_mb: Math.max(0, Math.floor(Number(memoryMB)) || 0), volumes: noRuntime ? [] : lines(volumes), ...(isCF || source.type === "compose" ? {} : { network: network.trim(), protections }) } },
         previewsPick !== null && previewsPick !== previewsNow ? { enabled: previewsPick, max: saved.data?.settings.max || 5 } : undefined,
       );
       baseline.current = snapshot;
@@ -243,6 +248,7 @@ export default function ProjectForm({
       !isCF && source.type !== "compose" && Number(memoryMB) > 0 && `${memoryMB} MiB memory limit`,
       !isCF && source.type !== "compose" && (restart !== "on-failure" || maxRetries !== "5") && "restart policy",
       dedicated && !isCF && source.type !== "compose" && "own address on the network",
+      !isCF && source.type !== "compose" && (network || JSON.stringify(protections) !== JSON.stringify(newProtections)) && "container protections",
     ].filter((x): x is string => !!x);
     return (
       <>
@@ -265,7 +271,7 @@ export default function ProjectForm({
     {modeSwitch}
     <form onSubmit={submit} className="space-y-8">
       {!isCF && initial && <p className="rounded-lg bg-neutral-50 px-4 py-2 text-sm text-neutral-600">Changes to the source, ports, address and environment are saved now but only take effect when the worker is redeployed. Redeploy runs the same source again with the new settings; a new commit or version is deployed from the Deployments tab.</p>}
-      <fieldset className="space-y-4">
+      <fieldset className={cx("space-y-4", runsLocked && "opacity-60")} disabled={runsLocked}>
         <legend className="mb-3 text-base font-semibold">Source</legend>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
@@ -604,7 +610,7 @@ export default function ProjectForm({
             )}
           </Field>
           {!isCF && (<Field label={replicaView ? "Device (main copy)" : "Device"} hint={replicaView ? "You are viewing a replica. This is the main copy's device, and settings apply to every copy." : undefined}>
-            <select className={inputClass} value={device} onChange={(e) => setDeviceId(e.target.value)}>
+            <select className={inputClass} value={device} disabled={runsLocked} onChange={(e) => setDeviceId(e.target.value)}>
               {devices.data?.length === 0 && <option value="">No devices registered yet</option>}
               {devices.data?.map((d) => (
                 <option key={d.id} value={d.id} disabled={(d.maintenance && d.id !== initial?.device_id) || !!d.host.monitor_only}>
@@ -676,9 +682,10 @@ export default function ProjectForm({
             Only administrators can mount host folders (a /path source), because that gives the container access to the device itself. Named volumes are fine.
           </p>
         )}
+        <ContainerProtections network={network} setNetwork={setNetwork} value={protections} onChange={setProtections} ownAddress={!!dedicated} existing={!!initial} />
         </>)}
-        <Field as="div" label="Environment variables" hint={isCF ? "Set while the build runs, so VITE_* style variables are baked into the site. They are not set on a deployed Worker." : source.type === "compose" ? "Fills the ${VAR} references in the compose file. They are not passed to the containers unless the file lists them under environment." : node?.static ? "Passed to the build, so VITE_* style variables are baked into the site." : "Edit line by line, paste a whole .env, or import a file."}>
-          <EnvEditor value={env} onChange={setEnv} />
+        <Field as="div" label="Environment variables" hint={runsLocked ? undefined : isCF ? "Set while the build runs, so VITE_* style variables are baked into the site. They are not set on a deployed Worker." : source.type === "compose" ? "Fills the ${VAR} references in the compose file. They are not passed to the containers unless the file lists them under environment." : node?.static ? "Passed to the build, so VITE_* style variables are baked into the site." : "Edit line by line, paste a whole .env, or import a file."}>
+          {runsLocked ? <p className="text-sm text-neutral-500">Only an administrator can change this project's variables, because it has access to the device.</p> : <EnvEditor value={env} onChange={setEnv} />}
         </Field>
       </fieldset>
 

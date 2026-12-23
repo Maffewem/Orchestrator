@@ -126,6 +126,13 @@ func (a *Agent) deploy(ctx context.Context, deploymentID string, spec api.Deploy
 		return err
 	}
 
+	if wantsOwnNetwork(spec) {
+		st.logf("Network: its own (%s)", ownNetwork(spec.Service))
+	}
+	if p := spec.Protections; p != nil && p.NoNewPrivileges {
+		st.logf("Programs in the container can't gain extra privileges")
+	}
+
 	reuse := spec.Build != nil && spec.Reuse && a.docker.hasImage(ctx, spec.Image)
 	switch {
 	case api.IsNode(spec) && reuse:
@@ -284,6 +291,10 @@ func (a *Agent) deploy(ctx context.Context, deploymentID string, spec api.Deploy
 	if prevParent != "" && (att == nil || att.LAN.Parent != prevParent) {
 		a.releaseParent(ctx, prevParent) // the worker left this network or VLAN
 	}
+	if !wantsOwnNetwork(spec) {
+		a.docker.removeOwnNetwork(ctx, spec.Service) // left over from before the setting was turned off
+	}
+	a.docker.pruneOwnNetworks(ctx)
 	a.trimOwnImages(ctx, st, spec)
 	return nil
 }

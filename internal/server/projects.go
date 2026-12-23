@@ -142,6 +142,9 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]ProjectView, 0, len(projects))
 	for _, p := range projects {
+		if !keySeesProject(r, p) {
+			continue
+		}
 		v, err := s.projectView(r.Context(), p)
 		if err != nil {
 			s.internal(w, err)
@@ -287,7 +290,7 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 				return err
 			}
 			rt := &in.Runtime
-			rt.Ports, rt.WebPort, rt.PortNames, rt.Volumes, rt.Command, rt.Labels, rt.Network, rt.Restart = nil, "", nil, nil, nil, nil, "", ""
+			rt.Ports, rt.WebPort, rt.PortNames, rt.Volumes, rt.Command, rt.Labels, rt.Network, rt.Restart, rt.Protections = nil, "", nil, nil, nil, nil, "", "", nil
 			rt.Container, rt.Adopted, rt.Unsupported = "", false, nil
 		} else if n := src.Node; n != nil {
 			if err := cleanNode(n); err != nil {
@@ -332,7 +335,7 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 			src.Branch, src.ComposeFile, src.AutoDeploy, src.Watch = "", "", false, store.Watch{}
 		}
 		src.Context, src.Dockerfile, src.Node, src.Image, src.Preview = "", "", nil, "", nil
-		in.Runtime.Ports, in.Runtime.Volumes, in.Runtime.Command, in.Runtime.Labels, in.Runtime.Network = nil, nil, nil, nil, ""
+		in.Runtime.Ports, in.Runtime.Volumes, in.Runtime.Command, in.Runtime.Labels, in.Runtime.Network, in.Runtime.Protections = nil, nil, nil, nil, "", nil
 	case store.SourceImage:
 		if src.Image = strings.TrimSpace(src.Image); src.Image == "" {
 			return errors.New("image is required")
@@ -375,6 +378,13 @@ func (s *Server) validateProject(ctx context.Context, in *projectInput) error {
 	}
 	if in.Runtime.MemoryMB < 0 || in.Runtime.MemoryMB > 4<<20 {
 		return errors.New("memory limit should be a positive number of MiB, or 0 for no limit")
+	}
+	if pr := in.Runtime.Protections; pr != nil && (pr.PidsLimit < 0 || pr.PidsLimit > 1<<22 || (pr.PidsLimit > 0 && pr.PidsLimit < 16)) {
+		return errors.New("the process limit should be 0 (none) or at least 16")
+	}
+	in.Runtime.Network = strings.TrimSpace(in.Runtime.Network)
+	if n := in.Runtime.Network; n != "" && !strings.HasPrefix(n, "container:") && !namedVolumeRe.MatchString(n) {
+		return errors.New("a network name can use letters, digits, dots, dashes and underscores")
 	}
 	in.Runtime.Volumes = cleanLabels(in.Runtime.Volumes)
 	for _, v := range in.Runtime.Volumes {
@@ -427,6 +437,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errMaintenance(d).Error())
 		return
 	}
+	if msg := s.keyMayCreate(r, &in); msg != "" {
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
+	if in.Runtime.Protections == nil && in.Source.Type != store.SourceCompose && in.Source.Type != store.SourceCloudflare {
+		in.Runtime.Protections = &api.Protections{OwnNetwork: true, NoNewPrivileges: true, PidsLimit: api.DefaultPidsLimit}
+	}
 	p := &store.Project{Name: in.Name, DeviceID: in.DeviceID, Source: in.Source, Runtime: in.Runtime}
 	if err := s.store.CreateProject(r.Context(), p); errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "a project with that name already exists")
@@ -441,7 +458,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, v)
+	writeJSON(w, http.StatusCreated, forRole(r, v))
 }
 
 func (s *Server) lookupProject(w http.ResponseWriter, r *http.Request) (*store.Project, bool) {
@@ -487,6 +504,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	// Taken before decoding: decoding into the copy below can overwrite slices shared with p.
 	hadHostAccess := hostAccessOf(p.Source, p.Runtime)
+	was := projectCopy(p)
 	in := projectInput{Name: p.Name, DeviceID: p.DeviceID, Source: p.Source, Runtime: p.Runtime}
 	if !decode(w, r, &in) {
 		return
@@ -513,6 +531,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hostAccessAllowed(r, hadHostAccess, hostAccessOf(in.Source, in.Runtime)) {
 		writeError(w, http.StatusForbidden, errHostAccessAdmin)
+		return
+	}
+	if !mayUseHostAccess(r) && controlsHost(was) && changesWhatRuns(was, &in) {
+		writeError(w, http.StatusForbidden, errHostAppAdmin)
+		return
+	}
+	if msg := s.keyMayUpdate(r, was, &in); msg != "" {
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
 	if in.DeviceID != p.DeviceID {
@@ -543,7 +569,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, forRole(r, v))
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
@@ -646,6 +672,7 @@ func (s *Server) deployWith(ctx context.Context, p *store.Project, commit *store
 	if err != nil {
 		return nil, err
 	}
+	s.noteMissingProtections(ctx, dev, &spec)
 	s.applyKeepImages(ctx, &spec)
 	if tweak != nil {
 		tweak(&spec)
@@ -708,10 +735,13 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	for i, d := range deps {
-		deps[i] = deploymentForRole(r, d)
+	out := make([]*store.Deployment, 0, len(deps))
+	for _, d := range deps {
+		if s.keySeesDeployment(r, d) {
+			out = append(out, deploymentForRole(r, d))
+		}
 	}
-	writeJSON(w, http.StatusOK, deps)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) lookupDeployment(w http.ResponseWriter, r *http.Request) (*store.Deployment, bool) {
@@ -744,6 +774,10 @@ func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if err != nil {
 		s.internal(w, err)
+		return
+	}
+	if !mayUseHostAccess(r) && controlsHost(p) && !ranWithHostAccess(old) {
+		writeError(w, http.StatusForbidden, errHostRedeploy)
 		return
 	}
 	var d *store.Deployment

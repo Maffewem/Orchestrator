@@ -27,6 +27,8 @@ export default function TunnelPanel({ projectId }: { projectId: string }) {
     setBusy(true);
     setError(null);
     try {
+      const first = shown.find((r) => r.hostname.trim())?.hostname.trim();
+      if (!v.enabled && first) await api.createTunnel(v.device_id, { hostname: first, via: "proxy" });
       const res = await api.setProjectTunnel(
         projectId,
         shown.filter((r) => r.hostname.trim()).map((r) => ({ hostname: r.hostname.trim(), port: Number(r.port) })),
@@ -53,22 +55,20 @@ export default function TunnelPanel({ projectId }: { projectId: string }) {
       <div className="space-y-4 p-5 text-sm">
         {!v.supported ? (
           <p className="text-neutral-500">This device's agent is too old to run a tunnel. Update it from the Updates page.</p>
-        ) : !v.enabled ? (
+        ) : !v.enabled && !(v.can_route && isAdmin) ? (
           <p className="text-neutral-500">
-            The device has no tunnel yet. Set one up once on the{" "}
-            <Link className="text-primary underline" to={`/devices/${v.device_id}`}>
-              device page
-            </Link>{" "}
-            and every project on it can use it.
+            The device has no tunnel yet.{" "}
+            {isAdmin ? <><Link className="text-primary underline" to="/settings">Connect Cloudflare in Settings</Link> and one can be made from here.</> : "An administrator can set one up."}
           </p>
         ) : (
           <>
-            <p className="flex items-center gap-2">
+            {!v.enabled && <p className="text-neutral-500">Add a hostname and the tunnel is created for this device when you save.</p>}
+            {v.enabled && <p className="flex items-center gap-2">
               <Badge>{v.state ?? "starting"}</Badge>
               <Link className="text-xs text-neutral-500 underline" to={`/devices/${v.device_id}`}>
                 Tunnel settings on the device
               </Link>
-            </p>
+            </p>}
             {v.ports.length === 0 && <p className="text-neutral-500">This project doesn't publish a port yet. Deploy it first, or add a port mapping, then pick it here.</p>}
             {shown.map((r, i) => (
               <div key={i} className="flex flex-wrap gap-2">

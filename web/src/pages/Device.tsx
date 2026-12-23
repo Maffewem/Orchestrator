@@ -256,7 +256,7 @@ function TunnelCard({ d }: { d: Device }) {
             )}
             {!t.enabled && (
               <p className="text-neutral-500">
-                Create a tunnel in Cloudflare Zero Trust (Networks, Tunnels), then paste its token or the whole connector command here. Orchestrator runs cloudflared on this device.
+                {t.can_route ? "You don't need to set this up here: giving a worker a web address that opens from anywhere creates the tunnel. To use one you already have, " : "Create a tunnel in Cloudflare Zero Trust (Networks, Tunnels), then "}paste its token or the whole connector command here. Orchestrator runs cloudflared on this device.
               </p>
             )}
             {isAdmin && (
@@ -302,6 +302,7 @@ function TunnelCard({ d }: { d: Device }) {
               <div className="space-y-2 border-t border-neutral-200 pt-3">
                 <p className="font-medium">Public hostnames</p>
                 <p className="text-xs text-neutral-500">
+                  Workers add their own from their Domains tab. Add one here only for something Orchestrator doesn't run.{" "}
                   {t.can_route
                     ? "Applied to the tunnel through the Cloudflare API connected in Settings, which also creates the DNS records."
                     : "Connect Cloudflare in Settings to apply these from here (token needs Account > Cloudflare Tunnel > Edit). Until then add the same hostnames in the Cloudflare dashboard."}

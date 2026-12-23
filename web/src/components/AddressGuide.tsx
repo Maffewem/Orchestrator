@@ -9,10 +9,15 @@ import { useCan } from "./auth";
 import { ago, cx } from "../lib";
 
 /** Asks who should be able to open the worker, then works out how to connect it. */
-export function AddressGuide({ projectId, name, v, onClose, onDone }: { projectId: string; name: string; v: DomainsView; onClose: () => void; onDone: (v: DomainsView, host: string) => void }) {
+export function AddressGuide({ projectId, name, v, onClose, onDone, onRefresh }: { projectId: string; name: string; v: DomainsView; onClose: () => void; onDone: (v: DomainsView, host: string) => void; onRefresh: () => Promise<void> }) {
   const isAdmin = useCan("admin");
   const [step, setStep] = useState(0);
-  const [who, setWho] = useState<Who>(v.lan_only && !v.tunnel_ready ? "network" : "anyone");
+  const [who, setWho] = useState<Who>(() => {
+    // Start from how it is served now, so changing one thing doesn't quietly change another.
+    const now = addresses(v)[0];
+    if (now) return now.tunnel || !v.lan_only ? (v.protected ? "people" : "anyone") : "network";
+    return v.lan_only && !v.tunnel_ready ? "network" : "anyone";
+  });
   const [method, setMethod] = useState<Method | null>(null);
   const [own, setOwn] = useState(!v.production);
   const [host, setHost] = useState("");
@@ -21,11 +26,24 @@ export function AddressGuide({ projectId, name, v, onClose, onDone }: { projectI
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const plan = planAddress(who, { lanOnly: v.lan_only, tunnelReady: v.tunnel_ready, tunnelVia: v.tunnel_via, baseDomain: !own }, method);
+  const plan = planAddress(who, { lanOnly: v.lan_only, tunnelReady: v.tunnel_ready, tunnelVia: v.tunnel_via, baseDomain: !own, tunnelSetup: v.tunnel_setup }, method);
   const signIn = plan.canLogin && (login ?? (who === "people" || v.protected));
   const open = plan.public && !signIn;
   const full = own ? host.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "") : (v.production?.hostname ?? "");
   const valid = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(full);
+
+  async function sendThroughProxy() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setTunnelVia(v.device_id, "proxy");
+      await onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function apply() {
     setBusy(true);
@@ -34,6 +52,7 @@ export function AddressGuide({ projectId, name, v, onClose, onDone }: { projectI
       // Sign-in goes on before the address is opened, so it is never public for a moment.
       if (isAdmin && signIn && !v.protected) await api.setAccess(projectId, true);
       let r: DomainsView;
+      if (plan.createsTunnel) await api.createTunnel(v.device_id, { hostname: full, via: "proxy" });
       const existing = v.domains.find((d) => d.hostname === full && !d.path);
       if (own && !existing) r = await api.addDomain(projectId, { hostname: full, type: "domain", access: plan.method === "tunnel" ? "tunnel" : undefined });
       else if (own) r = await api.setDomainAccess(projectId, existing!.id!, plan.method === "tunnel" ? "tunnel" : "");
@@ -61,13 +80,19 @@ export function AddressGuide({ projectId, name, v, onClose, onDone }: { projectI
               <Choice on={who === "people"} onPick={() => { setWho("people"); setMethod(null); setLogin(null); }} icon={<Lock className="size-5" />} title="People I choose, from anywhere" sub="They sign in with an Orchestrator account first." />
               <Choice on={who === "anyone"} onPick={() => { setWho("anyone"); setMethod(null); setLogin(null); }} icon={<Globe className="size-5" />} title="Anyone, from anywhere" sub="Open to the whole internet." />
             </div>
-            {plan.blocker && <WarnNote>{plan.blocker} {plan.needsTunnel && <Link to="/devices" className="font-medium underline">Open the device's settings</Link>}</WarnNote>}
+            {plan.blocker && (
+              <WarnNote>
+                {plan.blocker}{" "}
+                {plan.needsProxyTunnel && isAdmin && <button type="button" className="font-medium underline" disabled={busy} onClick={sendThroughProxy}>Send it through the proxy</button>}
+                {!plan.needsProxyTunnel && !v.tunnel_ready && v.tunnel_setup !== "" && <Link to={v.tunnel_setup === "agent_too_old" ? "/updates" : "/settings"} className="font-medium underline">{v.tunnel_setup === "agent_too_old" ? "Open Updates" : "Open Settings"}</Link>}
+              </WarnNote>
+            )}
             {!plan.blocker && plan.note && <WarnNote>{plan.note}</WarnNote>}
             <details className="rounded-lg border border-neutral-200 text-sm">
               <summary className="cursor-pointer px-3 py-2.5 font-medium">How it connects: {LABEL[plan.method]}</summary>
               <div role="radiogroup" aria-label="How it connects" className="space-y-2 border-t border-neutral-200 p-3">
                 <Choice on={plan.method === "direct"} onPick={() => setMethod("direct")} title={LABEL.direct} sub="A DNS A record points at the device's own address. The device answers on ports 80 and 443." />
-                {v.tunnel_ready ? <Choice on={plan.method === "tunnel"} onPick={() => setMethod("tunnel")} title={LABEL.tunnel} sub="A DNS CNAME record points at the tunnel. No router changes, and it works from outside your network." /> : <p className="text-xs text-neutral-500">This device has no Cloudflare Tunnel. Set one up under the device's settings to use it here.</p>}
+                {v.tunnel_ready || plan.createsTunnel ? <Choice on={plan.method === "tunnel"} onPick={() => setMethod("tunnel")} title={LABEL.tunnel} sub="A DNS CNAME record points at the tunnel. No router changes, and it works from outside your network." /> : <p className="text-xs text-neutral-500">This device has no Cloudflare Tunnel yet.</p>}
               </div>
             </details>
           </>
@@ -89,7 +114,8 @@ export function AddressGuide({ projectId, name, v, onClose, onDone }: { projectI
             <div className="rounded-xl border border-neutral-200 p-4 text-sm">
               <p className="text-neutral-500">People will open</p>
               <p className="break-all text-lg font-semibold">{full}</p>
-              <p className="mt-1 text-neutral-600">{plan.method === "tunnel" ? "Through your Cloudflare Tunnel." : who === "network" ? "On your network only, straight to the device." : "Straight to the device."}</p>
+              <p className="mt-1 text-neutral-600">{plan.createsTunnel ? "Through a Cloudflare Tunnel, which is created for this device now. No router changes needed." : plan.method === "tunnel" ? "Through your Cloudflare Tunnel." : who === "network" ? "On your network only, straight to the device." : "Straight to the device."}</p>
+              {plan.method === "direct" && v.lan_only && v.dns === "cloudflare" && <p className="mt-1 text-neutral-500">Cloudflare gets a DNS record holding the device's private address. The name can be looked up publicly, but only opens on your network.</p>}
             </div>
             {plan.canLogin ? (
               <label className="flex cursor-pointer items-start gap-3 text-sm">
@@ -143,7 +169,7 @@ export function AddressChecks({ projectId, v, focus }: { projectId: string; v: D
   return (
     <Card>
       <ul className="divide-y divide-neutral-200">
-        {list.map((a) => <AddressCheck key={a.hostname + a.tunnel} projectId={projectId} a={a} v={v} startOpen={list.length === 1 || focus === a.hostname} />)}
+        {list.map((a) => <AddressCheck key={a.hostname + a.tunnel} projectId={projectId} a={a} v={v} startOpen={list.length === 1 || focus === a.hostname} fresh={focus === a.hostname} />)}
       </ul>
     </Card>
   );
@@ -151,7 +177,7 @@ export function AddressChecks({ projectId, v, focus }: { projectId: string; v: D
 
 type Mark = "done" | "wait" | "todo" | "problem";
 
-function AddressCheck({ projectId, a, v, startOpen }: { projectId: string; a: Address; v: DomainsView; startOpen: boolean }) {
+function AddressCheck({ projectId, a, v, startOpen, fresh }: { projectId: string; a: Address; v: DomainsView; startOpen: boolean; /** Just set up, so not answering yet is expected. */ fresh: boolean }) {
   const canOperate = useCan("operator");
   const [check, setCheck] = useState<(DomainCheck & { at: string }) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -188,9 +214,9 @@ function AddressCheck({ projectId, a, v, startOpen }: { projectId: string; a: Ad
       : { mark: a.status === "mismatch" ? "problem" : "wait", title: a.status === "mismatch" ? "The address points somewhere else" : auto ? "Waiting for DNS" : "Waiting for you to add a DNS record", text: a.status === "mismatch" ? (a.detail ?? "") : auto ? "Orchestrator adds the record. This usually takes a minute or two." : "Add the record below where you manage the domain. It can take a few minutes to be noticed." },
     answers
       ? { mark: "done", title: secure ? "It answers, with a valid certificate" : "It answers, without HTTPS", text: `${check!.detail} Checked ${ago(check!.at)}.` }
-      : { mark: check && pointed ? "problem" : "wait", title: "Check that it answers", text: !canOperate ? "Only operators can run this check." : check ? `${check.detail} Checked ${ago(check.at)}, and checked again by itself.` : "Checking…" },
+      : { mark: check && pointed && (!fresh || tries.current > 4) ? "problem" : "wait", title: "Check that it answers", text: !canOperate ? "Only operators can run this check." : check ? `${check.detail} Checked ${ago(check.at)}, and checked again by itself.` : "Checking…" },
   ];
-  const state = answers ? "Working" : steps.some((s) => s.mark === "problem") ? "Needs a look" : "Being set up";
+  const state = answers ? (a.status === "lan" ? "Working on your network" : "Working") : steps.some((s) => s.mark === "problem") ? "Needs a look" : "Being set up";
   return (
     <li>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-12 w-full items-center gap-3 px-5 py-3 text-left hover:bg-neutral-50">

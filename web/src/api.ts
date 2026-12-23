@@ -866,6 +866,8 @@ export interface UrlRow {
 
 export interface DomainsView {
   lan_only: boolean;
+  tunnel_setup: "" | "no_cloudflare" | "agent_too_old";
+  device_id: string;
   tunnel_ready: boolean;
   tunnel_via: "" | "proxy";
   base_domain: string;
@@ -1719,6 +1721,8 @@ export const api = {
   setTunnel: (id: string, token: string) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel`, { token }),
   updateTunnel: (id: string) => request<TunnelView>("POST", `/api/devices/${id}/tunnel/update`),
   setTunnelAutoUpdate: (id: string, enabled: boolean) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel/auto-update`, { enabled }),
+  /** Creates a Cloudflare Tunnel for a device that has none, in the account holding the hostname's domain. */
+  createTunnel: (id: string, body: { hostname: string; via: "" | "proxy" }) => request<TunnelView>("POST", `/api/devices/${id}/tunnel/create`, body),
   setTunnelVia: (id: string, via: "" | "proxy") => request<TunnelView>("PUT", `/api/devices/${id}/tunnel/via`, { via }),
   setTunnelRoutes: (id: string, routes: TunnelRoute[]) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel/routes`, { routes }),
   projectTunnel: (id: string) => request<ProjectTunnelView>("GET", `/api/projects/${id}/tunnel`),

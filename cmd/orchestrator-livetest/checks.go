@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
@@ -482,8 +483,9 @@ func viaProxy(ip, host, user, pass string) (int, string, error) {
 	c := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host},
-			Dial: func(_, _ string) (net.Conn, error) {
-				return net.DialTimeout("tcp", net.JoinHostPort(ip, "443"), 10*time.Second)
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				d := net.Dialer{Timeout: 10 * time.Second}
+				return d.DialContext(ctx, "tcp", net.JoinHostPort(ip, "443"))
 			},
 		}}
 	req, _ := http.NewRequest("GET", "https://"+host+"/", nil)

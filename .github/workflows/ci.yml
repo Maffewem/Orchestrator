@@ -49,6 +49,20 @@ jobs:
           go-version: stable # the newest patch release, so standard-library fixes are included
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
+  # Real server, agent and Docker: install the current Stable build, upgrade it to this one, run
+  # the live checks, then go back. A promotion to main must not be merged unless this passes.
+  release-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the Stable build is compiled from origin/main
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: scripts/release-gate.sh
+
   # Promoting dev to main: prove both images still build before anything reaches stable.
   images:
     if: github.base_ref == 'main'

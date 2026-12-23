@@ -14,23 +14,45 @@ updating exactly as before.
 
 1. Branch from `dev`, open the pull request **into `dev`**.
 2. CI (gofmt, `go vet`, `go test -race`, cross-compiling agents for amd64, arm64, armv7 and
-   armv6, web typecheck, tests and build) must pass. It also runs on every push to `dev` and `main`.
+   armv6, web typecheck, tests and build, and the release gate) must pass. It also runs on every
+   push to `dev` and `main`.
 3. After merging, CI publishes `ghcr.io/maffewem/orchestrator:dev` and the matching agent image.
    The Beta test server picks it up (Updates page, or on its schedule).
-4. Live-test on the Beta server (below). Fixes go to `dev` the same way.
-5. When the checklist passes, open one pull request **`dev` → `main`**. CI additionally
-   builds both images on that pull request. Merging publishes `:stable`/`:latest`.
-6. Production updates from the Updates page or its schedule, as before. Use a merge commit (not
-   squash) for promotions so `dev` and `main` do not drift apart.
+4. Fixes go to `dev` the same way.
 
 Hotfixes: branch from `main`, pull request into `main`, then merge `main` back into `dev`.
+
+## Promoting a bundle to Stable
+
+Promote a bundle of related features, not every small change.
+
+1. Open one pull request **`dev` → `main`** listing what the bundle contains. Do not merge other
+   features into `dev` until it is promoted, so that what was tested is what ships.
+2. **Release gate (automatic).** CI installs the current Stable build, deploys an app, upgrades
+   the server and agent to the bundle, runs the live checks and goes back to Stable
+   (`scripts/release-gate.sh`). CI also builds both images.
+3. **Device check.** On the Beta server, run `orchestrator-livetest` from a computer on the same
+   network as the test device ([what it covers](../cmd/orchestrator-livetest/README.md)). This
+   covers what CI cannot: ARM hardware, Caddy, tunnels, migration, GitHub and Cloudflare.
+4. **By eye.** Tick the items of the checklist below that the bundle touches.
+5. Merge with a merge commit (not squash), so `dev` and `main` do not drift apart. This publishes
+   `:stable`/`:latest`; production updates from the Updates page or its schedule.
+
+A bundle moves to Stable when the gate is green, the device check has no `FAIL`, and every ticked
+item works. Note any `SKIP` in the pull request: it was not tested.
 
 ## How it is tested
 
 * **Automatically, on both branches:** unit and integration tests run against a fake Docker
   socket, fake GitHub and fake Cloudflare. They cannot prove Caddy, real Docker builds, real
   tunnels or real devices work.
-* **Live, on a Beta server before promoting.** Run a second server beside production, with its
+* **The release gate** runs real server and agent binaries on a real Docker engine (amd64 only):
+  image deploy, maintenance mode, stop/start, logs, shell, container and server backup, secrets
+  at rest, the upgrade from Stable and the way back. Run it locally on a disposable machine with
+  `scripts/release-gate.sh`.
+* **Live, on a Beta server before promoting.** The test device should be spare: checks create
+  and remove containers, and some restore or migrate data. Do not register it as a CI runner,
+  because this repository is public. Run a second server beside production, with its
   own port and data volume, and point one spare device (the canary) at it:
 
   ```sh

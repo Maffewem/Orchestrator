@@ -14,8 +14,9 @@ import (
 func answeringAgent(t *testing.T, h *harness, reg api.RegisterResponse, caps []string, reply func(api.Command) api.CommandResult) (seen func() []api.Command, stop func()) {
 	var mu sync.Mutex
 	var cmds []api.Command
-	done := make(chan struct{})
+	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case <-done:
@@ -33,7 +34,10 @@ func answeringAgent(t *testing.T, h *harness, reg api.RegisterResponse, caps []s
 			time.Sleep(30 * time.Millisecond)
 		}
 	}()
-	return func() []api.Command { mu.Lock(); defer mu.Unlock(); return append([]api.Command(nil), cmds...) }, func() { close(done) }
+	return func() []api.Command { mu.Lock(); defer mu.Unlock(); return append([]api.Command(nil), cmds...) }, func() {
+		close(done)
+		<-stopped // a heartbeat still in flight would fail once the test server closes
+	}
 }
 
 func TestHardwareNeedsAdminAndIsAudited(t *testing.T) {

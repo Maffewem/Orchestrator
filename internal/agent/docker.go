@@ -613,6 +613,21 @@ func (d *Docker) CreateOn(ctx context.Context, name string, spec api.DeploySpec,
 	if len(spec.Volumes) > 0 {
 		host["Binds"] = spec.Volumes
 	}
+	if p := spec.Protections; p != nil {
+		if p.NoNewPrivileges {
+			host["SecurityOpt"] = []string{"no-new-privileges"}
+		}
+		if p.PidsLimit > 0 {
+			host["PidsLimit"] = p.PidsLimit
+		}
+	}
+	if wantsOwnNetwork(spec) {
+		name, err := d.ensureOwnNetwork(ctx, spec.Service)
+		if err != nil {
+			return "", err
+		}
+		host["NetworkMode"] = name
+	}
 	if spec.Network != "" {
 		if err := d.ensurePrivateNetwork(ctx, spec.Network); err != nil {
 			return "", err

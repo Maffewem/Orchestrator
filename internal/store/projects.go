@@ -102,6 +102,9 @@ type Runtime struct {
 	// privileged mode, which is host-level access and so administrators only.
 	CPUs       float64 `json:"cpus,omitempty"`
 	Privileged bool    `json:"privileged,omitempty"`
+	// Protections limit what the container could do if it were taken over. Nil (projects made before
+	// they existed) means Docker's defaults; new projects get them unless told otherwise.
+	Protections *api.Protections `json:"protections,omitempty"`
 	// Volumes are "source:/path[:ro]" mounts (named volumes or host paths); Labels are extra container labels.
 	Volumes []string          `json:"volumes,omitempty"`
 	Labels  map[string]string `json:"labels,omitempty"`

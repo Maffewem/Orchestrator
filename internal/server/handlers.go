@@ -527,7 +527,9 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DeviceView, 0, len(devices))
 	for _, d := range devices {
-		out = append(out, s.view(d))
+		if keySeesDevice(r, d.ID) {
+			out = append(out, s.view(d))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -686,6 +688,10 @@ func (s *Server) handleCreateCommand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "container is not known on this device")
 		return
 	}
+	if c := findContainerByID(d, req.Target); c != nil && req.Action == api.ActionLogs && !mayUseHostAccess(r) && ownContainer(c.Name, c.Volumes) {
+		writeError(w, http.StatusForbidden, errOwnContainer)
+		return
+	}
 	if req.Action == api.ActionUpdate {
 		if !hasCap(d, api.CapLimits) {
 			writeError(w, http.StatusConflict, "this device's agent is too old to change restart limits; update it from the Updates page first")
@@ -809,7 +815,9 @@ func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
 			} else if p := adopted[d.ID+"|"+c.Name]; p != nil && c.Labels["orchestrator.project"] == "" {
 				fc.ProjectID, fc.ProjectName = p.ID, p.Name
 			}
-			out = append(out, fc)
+			if keySeesContainer(r, &fc) {
+				out = append(out, fc)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

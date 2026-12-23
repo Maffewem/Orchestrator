@@ -323,7 +323,7 @@ Admin endpoints need `Authorization: Bearer <admin token>`.
 | `GET /api/projects/{id}/cloudflare`, `POST .../cloudflare/refresh` | what Cloudflare reports about a Pages or Workers project |
 | `GET /api/cloudflare/discover`, `POST /api/cloudflare/import` | Pages projects and Workers already in the account, and importing them |
 | `PUT /api/settings/cloudflare/deploy` | Cloudflare account ID and token for Pages and Workers |
-| `GET/POST /api/api-keys`, `DELETE /api/api-keys/{id}` | API keys (sign-in required; keys can't call these) |
+| `GET/POST /api/api-keys`, `PATCH/DELETE /api/api-keys/{id}` | API keys (sign-in required; keys can't call these) |
 | `GET/POST /api/webhooks`, `PATCH/DELETE /api/webhooks/{id}`, `POST .../test`, `GET .../deliveries` | signed outbound webhooks |
 | `GET /api/openapi.json` | OpenAPI 3 description of every route and the role it needs (no sign-in) |
 | `GET /api/events` | activity feed |
@@ -335,7 +335,29 @@ with HMAC-SHA256.
 
 ## API keys and webhooks
 
-**Keys.** *API & webhooks > API keys* creates a key (`orch_...`) with a role (viewer, operator or admin) and an expiry. It is shown once and stored only as a hash. Send it as `Authorization: Bearer <key>`; it works on every route its role allows, except the key, webhook and user routes, which need a signed-in person. Use `last used` to spot stale keys and revoke them in one click.
+**Keys.** *API & webhooks > API keys* creates a key (`orch_...`) with an expiry. It is shown once and stored only as a hash. Send it as `Authorization: Bearer <key>`. No key can use the key, webhook and user routes, which need a signed-in person. Use *Last used* to spot stale keys and revoke them in one click.
+
+A new key is **limited** and can only view until you tick more:
+
+| Permission | Allows |
+|---|---|
+| View | projects, deployments, devices and usage; variables show names only |
+| View logs | following container logs |
+| Deploy and roll back | deploying, retrying and rolling back |
+| Start and stop | starting, stopping and restarting containers |
+| Variables | reading and changing variables, including secret values |
+| Project settings | creating and changing projects, domains and previews |
+| Backups | making, downloading, restoring and deleting backups |
+
+You can also limit it to certain projects, devices and IP addresses. For example, a key for a CI job might have *Deploy and roll back* on one project. Points to know:
+
+- **Project settings** decides what a project runs, so a key with it could run something that prints the project's variables. Give it only where *Variables* would be acceptable too.
+- A key limited to projects or devices can't use fleet-wide routes (overview, activity, alerts), rename projects, join a shared network, or mount another project's volume. A key limited to projects can't create new ones.
+- Limited keys can never remove containers, delete projects, use host-level options or touch Orchestrator's own containers. A route that isn't on the list of allowed ones is refused, and `/api/openapi.json` gives the permission each route needs as `x-permission`.
+- Address limits compare the address the server sees. Behind a reverse proxy or tunnel, set `ORCH_TRUSTED_PROXIES` so that is the caller's address and not the proxy's.
+- Deleting the last project or device a key is limited to leaves it with nothing. It never widens.
+
+A key can still act with a **whole role** (viewer, operator or admin). Keys from before limits existed do, and keep working until you edit them. Editing changes what a key may do without changing the key itself.
 
 **Webhooks.** Each webhook gets a URL, a set of events (`deployment.*`, `device.*`, `backup.*`, a single kind such as `device.offline`, or `*`) and a secret. Every matching activity event is POSTed as JSON (`id`, `type`, `level`, `message`, `device_id`, `created_at`) with `X-Orchestrator-Event`, `X-Orchestrator-Delivery`, `X-Orchestrator-Timestamp` and `X-Orchestrator-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>">`. A 5xx, 429 or network failure is retried after 2 s and 10 s; other 4xx answers are not. The last 50 deliveries per webhook (with payloads) are listed, and *Send test event* sends a `ping`. Redirects are not followed.
 
@@ -357,9 +379,31 @@ Restoring a worker's backup first saves a copy of its current data, so the resto
 
 ## Host-level options are admin-only
 
-Some options give a container control of the device it runs on, so only administrators can add or change them: bind mounts of host folders (any volume source that is a path, such as `/` or `/var/run/docker.sock`), `host` or `container:` networking, and Compose stacks (a Compose file can request privileged mode, added capabilities, devices, `pid`/`ipc: host` and bind mounts). The server enforces this when a project is created or edited; adopting containers, migrating projects, server settings and the container shell were already admin-only. Operators still deploy, retry, roll back, restart, stop, back up and restore, and edit environment variables, including on projects that use these options.
+Some options give a container control of the device it runs on, so only administrators can add or change them: bind mounts of host folders (any volume source that is a path, such as `/` or `/var/run/docker.sock`), `host` or `container:` networking, Orchestrator's own volumes and networks, and Compose stacks (a Compose file can request privileged mode, added capabilities, devices, `pid`/`ipc: host` and bind mounts). The server enforces this when a project is created or edited; adopting containers, migrating projects, server settings and the container shell were already admin-only.
 
-Projects that already use them (for example one an operator created before this rule) keep running and can still be deployed; the project page shows a warning listing the options, and an operator's edit is accepted only if it leaves them unchanged. Named volumes are not restricted. Note that a named volume is shared by name across the device's projects.
+On a project that uses one of these options, only administrators can change what it runs: the image, repository, branch, build, command, container, device and environment variables, and whether pull requests get previews. Host access is granted to an app, so nobody else may put a different program in its place, and variables such as `NODE_OPTIONS` or a `${VAR}` path in a Compose file can do the same. Operators still deploy, retry, roll back, restart, stop, back up and restore these projects. The one exception is a deployment from before the project had host access, which only an administrator can run again.
+
+The logs, backups and backup schedule of Orchestrator's own containers are admin-only too: the server's first log lines hold the admin token, and its volume holds the database and secret key.
+
+Projects that already use them (for example one an operator created before this rule) keep running and can still be deployed; the project page shows a warning listing the options, and an operator's edit is accepted only if it leaves them unchanged. Other named volumes are not restricted. Note that a named volume is shared by name across the device's projects.
+
+## Container protections
+
+New projects start with three protections, under *All options → Container protections*. They limit what someone could do from inside a container they broke into.
+
+| Setting | What it does | Turn it off when |
+|---|---|---|
+| Its own network | Other containers on the device can't connect to it, and it can't connect to them. | Two projects need to talk to each other |
+| No extra privileges | Programs can't gain more rights than they started with (`no-new-privileges`). | The app uses `sudo` or another setuid program |
+| Process limit (1024) | One container can't use up the device's processes. | The app really needs more; raise the number |
+
+**How the network works.** On Docker's default network every container can reach every port of every other one, published or not. With this setting the agent creates a bridge network called `orch-net-<worker>` when it deploys and removes it with the worker. Published ports, domains and tunnels keep working, because that traffic arrives through the device's own address. The agent picks a range that nothing on the device uses (from `10.201.0.0/16`, `10.202.0.0/16` and `172.29.0.0/16`), so there is room for thousands of networks and no clash with a home network.
+
+**Connecting two projects.** Set *Network* to *With projects I choose* in both, and give the same network name. They then reach each other by container name, such as `http://api:3000`. Both have to be on the same device.
+
+**Existing projects** keep running exactly as before. Open the project's settings, choose the protections and redeploy. If an app used another container's internal address, give both a shared network.
+
+**What it doesn't do.** A container can still connect out to the internet, to your local network, and to ports published on the device, including those of other projects. Stacks aren't changed: Docker Compose already gives each one its own network, and the rest is set in the Compose file. A device whose agent is too old deploys without the protections and says so in the activity log. They apply at the next deployment after the agent is updated.
 
 ## Cloudflare Pages and Workers
 

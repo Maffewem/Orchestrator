@@ -414,6 +414,9 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 			} else {
 				err = a.docker.Remove(cctx, id)
 			}
+			if err == nil {
+				a.docker.removeOwnNetwork(cctx, c.Target)
+			}
 			if err == nil && parent != "" {
 				a.dropLease(c.Target)
 				dropShimRoute(cctx, parent, ip)

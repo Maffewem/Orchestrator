@@ -114,6 +114,8 @@ type identity struct {
 	Workspace string `json:"-"`
 	// MaskSecrets is set for the request when a workspace reads a project it did not create.
 	MaskSecrets bool `json:"-"`
+	// Access is what a limited API key may do and where (see keyaccess.go); nil for everyone else.
+	Access *store.KeyAccess `json:"access,omitempty"`
 }
 
 const identityKey ctxKey = 100
@@ -133,6 +135,9 @@ func (s *Server) identify(ctx context.Context, tok string) *identity {
 		if k, err := s.store.APIKeyByHash(ctx, h); err == nil {
 			if k.Role == store.RoleWorkspace {
 				return s.workspaceIdentity(ctx, k)
+			}
+			if k.Role == store.RoleLimited {
+				return &identity{Name: "key:" + k.Name, Role: store.RoleOperator, Key: true, Access: k.Access, MaskSecrets: !k.Access.Can(store.PermEnv)}
 			}
 			return &identity{Name: "key:" + k.Name, Role: k.Role, Key: true}
 		}
@@ -244,7 +249,14 @@ func (s *Server) authedAs(pattern, need string, h http.HandlerFunc) http.Handler
 				return
 			}
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), identityKey, id)))
+		r = r.WithContext(context.WithValue(r.Context(), identityKey, id))
+		if id.Access != nil {
+			if msg := s.limitedKeyDenied(r, pattern, id.Access); msg != "" {
+				writeError(w, http.StatusForbidden, msg)
+				return
+			}
+		}
+		h(w, r)
 	})
 }
 

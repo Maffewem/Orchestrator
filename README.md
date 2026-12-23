@@ -62,7 +62,7 @@ No cloud account, no per-seat pricing, no port forwarding. A small agent on each
 **Access, auditing and integration**
 - **Accounts and roles:** viewer, operator and admin, with sign-in security settings and the admin token as break-glass.
 - **Single sign-on:** GitHub and OpenID Connect (including Cloudflare Access, Google, Authentik, Keycloak and Entra).
-- **API keys**, an OpenAPI description at `/api/openapi.json`, and **signed outbound webhooks**.
+- **API keys** limited to the projects, devices, actions and addresses you choose, an OpenAPI description at `/api/openapi.json`, and **signed outbound webhooks**.
 - **Activity feed and alerts** (a bell for admins) for offline devices, failed deployments, container kills and certificate expiry.
 - **Dashboard HTTPS** with an uploaded or automatic Let's Encrypt certificate.
 - **AI workspaces** (Beta, off by default): a Claude Code terminal running on one of your devices ([docs/AI_WORKSPACE.md](docs/AI_WORKSPACE.md)).
@@ -162,7 +162,8 @@ Feature work lands on `dev` first and is promoted to `main` in batches. Keep pro
 
 ## Security
 
-- Roles (viewer, operator, admin) are enforced per API route. Host-level options (bind mounts, host networking, Compose stacks) are admin-only, as are the container shell and Cloudflare builds.
+- Roles (viewer, operator, admin) are enforced per API route. Host-level options (bind mounts, host networking, Compose stacks) are admin-only, as is changing what a project that uses them runs, the container shell and Cloudflare builds.
+- New projects get their own Docker network, no extra privileges and a process limit.
 - Passwords use salted PBKDF2-SHA256; agent, admin and API tokens are stored as hashes; environment values and integration secrets are encrypted at rest.
 - The GitHub token is added to clone URLs only when a command is handed to an agent, and agents redact credentials from logs.
 - **Docker socket:** web updates need the Docker socket in the server container, which gives it control of Docker on that host. It is on by default; opt out with `--no-web-update` or `ORCH_WEB_UPDATE=0`.

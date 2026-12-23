@@ -330,7 +330,7 @@ export default function ProjectPage() {
         <div className="mb-4">
           <WarnNote>
             This project uses options that give its containers control of the device: {p.host_access.join("; ")}. It keeps
-            running, but only an administrator can change these. You can still deploy, restart, roll back and edit environment variables.
+            running, but only an administrator can change these or what the project runs, including its variables. You can still deploy, restart and roll back.
           </WarnNote>
         </div>
       )}
@@ -738,6 +738,7 @@ function ProjectSettings({ p, onSaved, viewId, viewName, formKey, dirty }: { p: 
             if (diff(was.dedicated, now.dedicated) || diff(was.copy_addresses, now.copy_addresses)) what.push("own address");
             if (diff(was.ports, now.ports)) what.push("ports");
             if (diff(was.env, now.env)) what.push("environment");
+            if (diff(was.network || "", now.network || "") || (was.protections && diff(was.protections, now.protections))) what.push("container protections");
             if (diff(input.source, p.source)) what.push("source");
             const changed = diff(input.runtime, p.runtime) || diff(input.source, p.source);
             if (changed) setNeedsDeploy(true);

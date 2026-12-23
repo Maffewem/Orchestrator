@@ -129,6 +129,10 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "container is not known on this device")
 		return
 	}
+	if !mayUseHostAccess(r) && ownContainer(c.Name, c.Volumes) {
+		writeError(w, http.StatusForbidden, errOwnContainer)
+		return
+	}
 	b, err := s.createBackup(r.Context(), d, c, "manual")
 	if err != nil {
 		if !hasCap(d, api.CapBackup) {
@@ -147,7 +151,13 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, bs)
+	out := make([]*store.Backup, 0, len(bs))
+	for _, b := range bs {
+		if s.keySeesWorker(r, b.DeviceID, b.ContainerName) {
+			out = append(out, b)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) lookupBackup(w http.ResponseWriter, r *http.Request) (*store.Backup, bool) {
@@ -157,6 +167,10 @@ func (s *Server) lookupBackup(w http.ResponseWriter, r *http.Request) (*store.Ba
 		return nil, false
 	} else if err != nil {
 		s.internal(w, err)
+		return nil, false
+	}
+	if !mayUseHostAccess(r) && ownContainer(b.ContainerName, nil) {
+		writeError(w, http.StatusForbidden, errOwnContainer)
 		return nil, false
 	}
 	return b, true

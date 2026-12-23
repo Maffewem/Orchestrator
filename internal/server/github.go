@@ -266,9 +266,10 @@ func specFor(p *store.Project, commit *store.Commit) (api.DeploySpec, error) {
 		Env:     env,
 		Command: p.Runtime.Command,
 		Restart: restart, MaxRetries: p.Runtime.MaxRetries, MemoryMB: p.Runtime.MemoryMB, CPUs: p.Runtime.CPUs, Privileged: p.Runtime.Privileged,
-		Volumes: p.Runtime.Volumes,
-		Network: p.Runtime.Network,
-		Labels:  map[string]string{},
+		Volumes:     p.Runtime.Volumes,
+		Network:     p.Runtime.Network,
+		Protections: p.Runtime.Protections,
+		Labels:      map[string]string{},
 	}
 	if d := p.Runtime.Dedicated; d != nil {
 		cp := *d
@@ -302,7 +303,7 @@ func specFor(p *store.Project, commit *store.Commit) (api.DeploySpec, error) {
 			spec.Compose.Remote = githubRemote + p.Source.Repo + ".git#" + commit.SHA
 		}
 		spec.Service = p.Name
-		spec.Ports, spec.Env, spec.Volumes, spec.Command, spec.Network, spec.Labels, spec.Dedicated = nil, nil, nil, nil, "", nil, nil
+		spec.Ports, spec.Env, spec.Volumes, spec.Command, spec.Network, spec.Labels, spec.Dedicated, spec.Protections = nil, nil, nil, nil, "", nil, nil, nil
 	case store.SourceGitHub:
 		if commit == nil || commit.SHA == "" {
 			return spec, errors.New("no commit to build")

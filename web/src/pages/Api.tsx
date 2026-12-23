@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Plug, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
-import { api, type ApiKey, type Delivery, type OpenApiDoc, type Role, type Webhook } from "../api";
+import { KeyRound, Pencil, Plug, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
+import { api, type ApiKey, type Delivery, type KeyAccess, type KeyPermission, type OpenApiDoc, type Role, type Webhook } from "../api";
 import { useCrumbs } from "../components/Layout";
-import { Badge, Button, Card, CardHeader, CodeBlock, CopyButton, ErrorNote, Field, Loading, Modal, PageHeader, Table, Td, Toggle, inputClass } from "../components/ui";
+import { Badge, Button, Card, CardHeader, ChipInput, CodeBlock, CopyButton, ErrorNote, Field, Loading, Modal, PageHeader, Table, Td, Toggle, inputClass } from "../components/ui";
 import { confirmDialog } from "../components/dialogs";
 import { ago, usePoll } from "../lib";
 
@@ -13,6 +13,24 @@ const roleHelp: Record<Role, string> = {
   operator: "Deploy, restart, back up, manage domains and projects.",
   admin: "Everything except managing keys, webhooks and accounts.",
 };
+
+const permissions: { id: KeyPermission; label: string; hint: string }[] = [
+  { id: "view", label: "View", hint: "Projects, deployments, devices and usage. Variables show names only." },
+  { id: "logs", label: "View logs", hint: "Follow container logs." },
+  { id: "deploy", label: "Deploy and roll back", hint: "Deploy, retry and go back to an earlier deployment." },
+  { id: "control", label: "Start and stop", hint: "Start, stop and restart containers." },
+  { id: "env", label: "Variables", hint: "Read and change variables, including secret values." },
+  { id: "settings", label: "Project settings", hint: "Change what a project runs, its domains and previews. This can expose its variables too." },
+  { id: "backups", label: "Backups", hint: "Make, download, restore and delete backups." },
+];
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** What a limited key covers, in a few words. */
+function where(a: KeyAccess): string {
+  const parts = [a.projects?.length && count(a.projects.length, "project"), a.devices?.length && count(a.devices.length, "device")].filter(Boolean);
+  return (parts.join(" on ") || "All projects and devices") + (a.addresses?.length ? `, from ${a.addresses.length === 1 ? a.addresses[0] : `${a.addresses.length} addresses`}` : "");
+}
 
 // Event groups offered when adding a webhook; each entry is a pattern the server matches.
 const eventGroups: { label: string; hint: string; events: string[] }[] = [
@@ -71,6 +89,7 @@ function Keys() {
   const keys = usePoll(api.apiKeys, 0);
   const { error, act } = useAct(keys.reload);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ApiKey | null>(null);
   const [shown, setShown] = useState<string | null>(null);
   if (!keys.data) return keys.error ? <ErrorNote>{keys.error}</ErrorNote> : <Loading />;
   return (
@@ -79,20 +98,30 @@ function Keys() {
       <Card>
         <CardHeader
           title="API keys"
-          subtitle="Send a key as Authorization: Bearer <key>. A key acts with its role, but can never manage keys, webhooks or accounts."
+          subtitle="Send a key as Authorization: Bearer <key>. Limit each key to what it needs. No key can manage keys, webhooks or accounts."
           action={<Button variant="primary" icon={<KeyRound className="size-4" />} onClick={() => setAdding(true)}>Create key</Button>}
         />
-        <Table head={["Name", "Key", "Role", "Last used", "Expires", ""]}>
+        <Table head={["Name", "Key", "Access", "Last used", "Expires", ""]}>
           {keys.data.map((k: ApiKey) => (
             <tr key={k.id}>
               <Td><span className="font-medium">{k.name}</span><div className="text-xs text-neutral-500">by {k.created_by}, {ago(k.created_at)}</div></Td>
               <Td className="font-mono text-xs">{k.prefix}…</Td>
-              <Td><Badge tone={k.role === "admin" ? "warn" : "neutral"}>{k.role}</Badge></Td>
+              <Td>
+                {k.access ? (
+                  <>
+                    <span className="text-sm">{permissions.filter((p) => k.access!.permissions.includes(p.id)).map((p) => p.label).join(", ")}</span>
+                    <div className="text-xs text-neutral-500">{where(k.access)}</div>
+                  </>
+                ) : <Badge tone={k.role === "admin" ? "warn" : "neutral"}>{k.role}</Badge>}
+              </Td>
               <Td className="text-neutral-500">{k.last_used ? ago(k.last_used) : "never"}</Td>
               <Td className="text-neutral-500">{k.expires_at ? new Date(k.expires_at).toLocaleDateString() : "never"}</Td>
               <Td className="text-right">
+                <div className="flex justify-end gap-1">
+                <Button aria-label={`Edit ${k.name}`} icon={<Pencil className="size-4" />} onClick={() => setEditing(k)} />
                 <Button variant="danger" aria-label={`Revoke ${k.name}`} icon={<Trash2 className="size-4" />}
                   onClick={async () => (await confirmDialog({ title: `Revoke ${k.name}?`, message: "Anything using this key stops working immediately.", confirmLabel: "Revoke", danger: true })) && act(() => api.deleteApiKey(k.id))} />
+                </div>
               </Td>
             </tr>
           ))}
@@ -100,29 +129,66 @@ function Keys() {
         {keys.data.length === 0 && <p className="p-5 text-sm text-neutral-500">No keys yet.</p>}
       </Card>
       {adding && (
-        <AddKey onClose={() => setAdding(false)} onDone={(token) => { setAdding(false); setShown(token); keys.reload(); }} />
+        <KeyForm onClose={() => setAdding(false)} onDone={(token) => { setAdding(false); setShown(token ?? null); keys.reload(); }} />
       )}
+      {editing && <KeyForm initial={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); keys.reload(); }} />}
       {shown && <Secret title="Your new API key" value={shown} note="This is the only time the key is shown. Store it somewhere safe." onClose={() => setShown(null)} />}
     </>
   );
 }
 
-function AddKey({ onClose, onDone }: { onClose: () => void; onDone: (token: string) => void }) {
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<Role>("viewer");
+/** A tick list that starts as "all" and becomes a list of picks. Ids that no longer exist stay visible so they can be removed. */
+function Scope({ label, all, options, value, onChange }: { label: string; all: string; options?: { id: string; name: string }[]; value: string[] | null; onChange: (v: string[] | null) => void }) {
+  const known = options ?? [];
+  const rows = [...known, ...(options ? (value ?? []).filter((id) => !known.some((o) => o.id === id)).map((id) => ({ id, name: `${id} (deleted)` })) : [])];
+  return (
+    <Field as="div" label={label}>
+      <select className={inputClass} aria-label={label} value={value ? "some" : "all"} onChange={(e) => onChange(e.target.value === "all" ? null : [])}>
+        <option value="all">{all}</option>
+        <option value="some">Only the ones I choose</option>
+      </select>
+      {value && (
+        <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-neutral-200 p-2">
+          {!options ? <p className="px-1 text-sm text-neutral-500">Loading…</p> : rows.length === 0 ? <p className="px-1 text-sm text-neutral-500">None yet.</p> : rows.map((o) => (
+            <label key={o.id} className="flex min-h-8 items-center gap-2 px-1 text-sm">
+              <input type="checkbox" checked={value.includes(o.id)} onChange={(e) => onChange(e.target.checked ? [...value, o.id] : value.filter((x) => x !== o.id))} />
+              <span className="min-w-0 truncate">{o.name}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </Field>
+  );
+}
+
+/** Creates a key, or changes what an existing one may do. onDone gets the new key's secret when there is one. */
+function KeyForm({ initial, onClose, onDone }: { initial?: ApiKey; onClose: () => void; onDone: (token?: string) => void }) {
+  const projects = usePoll(api.projects, 0);
+  const devices = usePoll(api.devices, 0);
+  const [name, setName] = useState(initial?.name ?? "");
+  const [kind, setKind] = useState<Role | "limited">(initial?.role ?? "limited");
+  const [perms, setPerms] = useState<KeyPermission[]>(initial?.access?.permissions ?? ["view"]);
+  const [forProjects, setForProjects] = useState<string[] | null>(initial?.access?.projects?.length ? initial.access.projects : null);
+  const [forDevices, setForDevices] = useState<string[] | null>(initial?.access?.devices?.length ? initial.access.devices : null);
+  const [addresses, setAddresses] = useState<string[]>(initial?.access?.addresses ?? []);
   const [days, setDays] = useState(90);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const nothingPicked = kind === "limited" && (forProjects?.length === 0 || forDevices?.length === 0);
   return (
-    <Modal title="Create API key" onClose={onClose}>
+    <Modal title={initial ? `Edit ${initial.name}` : "Create API key"} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
           setError(null);
+          const what = kind === "limited" ? { access: { permissions: perms, projects: forProjects ?? [], devices: forDevices ?? [], addresses } } : { role: kind };
           try {
-            onDone((await api.createApiKey({ name, role, expiry_days: days })).token);
+            if (initial) {
+              await api.updateApiKey(initial.id, { name, ...what });
+              onDone();
+            } else onDone((await api.createApiKey({ name, ...what, expiry_days: days })).token);
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err));
             setBusy(false);
@@ -130,27 +196,50 @@ function AddKey({ onClose, onDone }: { onClose: () => void; onDone: (token: stri
         }}
       >
         <Field label="Name" hint="What will use it, such as GitHub Actions or Home Assistant.">
-          <input className={inputClass} autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          <input className={inputClass} autoFocus={!initial} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Role" hint={roleHelp[role]}>
-          <select className={inputClass} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="viewer">Viewer</option>
-            <option value="operator">Operator</option>
-            <option value="admin">Admin</option>
+        <Field label="Access" hint={kind === "limited" ? "Only what you tick below." : roleHelp[kind]}>
+          <select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as Role | "limited")}>
+            <option value="limited">Limited (recommended)</option>
+            <option value="viewer">Whole viewer role</option>
+            <option value="operator">Whole operator role</option>
+            <option value="admin">Whole admin role</option>
           </select>
         </Field>
-        <Field label="Expires" hint="Short-lived keys limit the damage of a leak.">
-          <select className={inputClass} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            <option value={30}>In 30 days</option>
-            <option value={90}>In 90 days</option>
-            <option value={365}>In a year</option>
-            <option value={0}>Never</option>
-          </select>
-        </Field>
+        {kind === "limited" && (
+          <>
+            <Field as="div" label="It can">
+              <div className="space-y-2">
+                {permissions.map((p) => (
+                  <label key={p.id} className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" className="mt-1" disabled={p.id === "view"} checked={perms.includes(p.id)} onChange={(e) => setPerms((v) => (e.target.checked ? [...v, p.id] : v.filter((x) => x !== p.id)))} />
+                    <span><span className="font-medium">{p.label}</span> <span className="text-neutral-500">{p.hint}</span></span>
+                  </label>
+                ))}
+              </div>
+            </Field>
+            <Scope label="Projects" all="All projects" options={projects.data ?? undefined} value={forProjects} onChange={setForProjects} />
+            <Scope label="Devices" all="All devices" options={devices.data ?? undefined} value={forDevices} onChange={setForDevices} />
+            <Field as="div" label="Works from (optional)" hint="IP addresses or ranges, such as 192.168.0.0/24. Press Enter after each one. Empty means anywhere.">
+              <ChipInput value={addresses} onChange={setAddresses} placeholder="Anywhere" />
+            </Field>
+          </>
+        )}
+        {!initial && (
+          <Field label="Expires" hint="Short-lived keys limit the damage of a leak.">
+            <select className={inputClass} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={30}>In 30 days</option>
+              <option value={90}>In 90 days</option>
+              <option value={365}>In a year</option>
+              <option value={0}>Never</option>
+            </select>
+          </Field>
+        )}
         {error && <ErrorNote>{error}</ErrorNote>}
+        {nothingPicked && <p className="text-sm text-neutral-500">Tick at least one {forProjects?.length === 0 ? "project" : "device"}, or choose all.</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} disabled={!name.trim()}>Create key</Button>
+          <Button variant="primary" loading={busy} disabled={!name.trim() || nothingPicked}>{initial ? "Save" : "Create key"}</Button>
         </div>
       </form>
     </Modal>
@@ -301,7 +390,7 @@ function Reference() {
   if (!doc) return <Loading />;
   const base = window.location.origin;
   const rows = Object.entries(doc.paths)
-    .flatMap(([path, ms]) => Object.entries(ms).map(([m, op]) => ({ path, method: m.toUpperCase(), role: op["x-required-role"], key: op["x-api-key-access"] })))
+    .flatMap(([path, ms]) => Object.entries(ms).map(([m, op]) => ({ path, method: m.toUpperCase(), role: op["x-required-role"], key: op["x-api-key-access"], perm: op["x-permission"] })))
     .filter((r) => !q || (r.method + " " + r.path).toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="space-y-4">
@@ -314,13 +403,14 @@ function Reference() {
       </Card>
       <Card>
         <CardHeader title={<span className="inline-flex items-center gap-2"><Plug className="size-4" /> Routes</span>} action={<input className={inputClass + " w-56"} placeholder="Filter" aria-label="Filter routes" value={q} onChange={(e) => setQ(e.target.value)} />} />
-        <Table head={["Method", "Path", "Role", "API key"]} compact>
+        <Table head={["Method", "Path", "Role", "API key", "Limited key needs"]} compact>
           {rows.map((r) => (
             <tr key={r.method + r.path}>
               <Td className="font-mono text-xs">{r.method}</Td>
               <Td className="font-mono text-xs">{r.path}</Td>
               <Td><Badge tone={r.role === "admin" ? "warn" : "neutral"}>{r.role}</Badge></Td>
               <Td className="text-neutral-500">{r.key ? "yes" : "no"}</Td>
+              <Td className="text-neutral-500">{permissions.find((p) => p.id === r.perm)?.label ?? "not available"}</Td>
             </tr>
           ))}
         </Table>

@@ -43,6 +43,7 @@ import {
   deploymentTitle,
 } from "./Projects";
 import { CreateKey, NewKey, type CreatedKey } from "../components/ApiKeys";
+import { NewEnvCard } from "../components/NewEnv";
 import DomainsPanel from "../components/Domains";
 import PreviewsPanel from "../components/Previews";
 import TunnelPanel from "../components/ProjectTunnel";
@@ -478,6 +479,7 @@ function ProjectOverview({
           <SourceLabel p={p} />
         </p>
       </div>
+      <NewEnvCard p={p} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader

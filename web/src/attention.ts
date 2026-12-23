@@ -44,8 +44,26 @@ export function needs({ devices, projects, isAdmin, canOperate, serverBackup }: 
     if (l?.status !== "failed" || l.preview_id || /^cancelled\b/i.test(l.error ?? "")) continue;
     out.push({ id: `deploy:${l.id}`, level: "critical", title: `${p.name} didn't update`, why: firstLine(l), action: { do: "open", to: `/deployments/${l.id}`, label: canOperate ? "See how to fix it" : "See why" } });
   }
+  // One line per project however many variables there are, and only for people who can fill them in.
+  for (const p of projects) {
+    const vars = p.new_env?.vars;
+    if (!canOperate || !mayEditEnv(p, isAdmin) || !vars?.length) continue;
+    const one = vars.length === 1;
+    out.push({ id: `newenv:${p.id}`, level: "warning", title: `${p.name} has ${one ? "a new setting" : `${vars.length} new settings`} with no value`, why: `A push added ${listNames(vars.map((v) => v.key))} to ${p.new_env?.file}.`, action: { do: "open", to: `/projects/${p.id}`, label: one ? "Fill it in" : "Fill them in" } });
+  }
   if (isAdmin && serverBackup === false) out.push({ id: "server-backup", level: "warning", title: "This server has no backup", why: "If its disk fails, your projects, users and settings go with it.", action: { do: "open", to: "/settings#serverbackup", label: "Set up backups" } });
   return out.sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));
+}
+
+/** Variables of a project with access to its device are an administrator's to change; the server enforces it. */
+export function mayEditEnv(p: Project, isAdmin: boolean): boolean {
+  return isAdmin || !p.host_access?.length;
+}
+
+/** "A", "A and B", or "A, B and 3 more": short however many there are. */
+export function listNames(names: string[]): string {
+  if (names.length < 3) return names.join(" and ");
+  return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
 }
 
 function firstLine(l: Deployment): string {

@@ -119,6 +119,8 @@ type Server struct {
 	pollMu sync.Mutex
 	// previewMu serialises preview syncs so a webhook and the poller can't race.
 	previewMu     sync.Mutex
+	envMu         sync.Mutex // guards the stored example-env findings
+	envCheckMu    sync.Mutex // one example-env check at a time
 	streams       *streamHub
 	flashing      identifyHub // devices that are flashing their LEDs; see hardware.go
 	sso           ssoState
@@ -383,6 +385,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/projects/{id}", s.handleGetProject)
 	admin("GET /api/projects/{id}/env", s.handleGetProjectEnv)
 	admin("PUT /api/projects/{id}/env", s.handleSetProjectEnv)
+	admin("POST /api/projects/{id}/env/dismiss", s.handleDismissNewEnv)
 	admin("PATCH /api/projects/{id}", s.handleUpdateProject)
 	admin("DELETE /api/projects/{id}", s.handleDeleteProject)
 	admin("POST /api/projects/{id}/stack", s.handleStackAction)

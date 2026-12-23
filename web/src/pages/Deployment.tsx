@@ -3,6 +3,7 @@ import { copyText } from "../clipboard";
 import { Link, useNavigate, useParams } from "react-router";
 import { ChevronDown, ChevronUp, Copy, Download, Github, Globe, RotateCw, Server, Undo2, XCircle } from "lucide-react";
 import { api, type Deployment, type Step } from "../api";
+import { NewEnvNote } from "../components/NewEnv";
 import { useCrumbs } from "../components/Layout";
 import { Button, Card, ErrorNote, Loading, StatusIcon } from "../components/ui";
 import { visitUrl } from "./Project";
@@ -147,6 +148,7 @@ export default function DeploymentPage() {
       )}
 
       <SourceCard d={d} deviceName={device.data?.name} url={url} />
+      {d.status === "succeeded" && !d.preview_id && project.data?.latest_deployment?.id === d.id && <NewEnvNote p={project.data} />}
 
       {d.status === "failed" ? (
         history.data && (project.data || project.error) && (

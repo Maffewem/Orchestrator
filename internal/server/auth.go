@@ -169,6 +169,7 @@ func routeRole(pattern string) string {
 		"POST /api/projects/{id}/deployments":                true,
 		"POST /api/projects/{id}/stack":                      true,
 		"PUT /api/projects/{id}/env":                         true,
+		"POST /api/projects/{id}/env/dismiss":                true,
 		"POST /api/deployments/{id}/retry":                   true,
 		"PUT /api/projects/{id}/domains/urls":                true,
 		"POST /api/projects/{id}/domains":                    true,

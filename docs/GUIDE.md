@@ -337,19 +337,19 @@ with HMAC-SHA256.
 
 **Keys.** *API & webhooks > API keys* creates a key (`orch_...`) with an expiry. It is shown once and stored only as a hash. Send it as `Authorization: Bearer <key>`. No key can use the key, webhook and user routes, which need a signed-in person. Use *Last used* to spot stale keys and revoke them in one click.
 
-A new key is **limited** and can only view until you tick more:
+A new key is **limited**. Under *It can*, pick *View only*, *Deploy* (deploy, roll back, start, stop and read logs) or *Choose permissions…* to tick exactly what it needs:
 
 | Permission | Allows |
 |---|---|
 | View | projects, deployments, devices and usage; variables show names only |
-| View logs | following container logs |
+| Logs | following container logs |
 | Deploy and roll back | deploying, retrying and rolling back |
 | Start and stop | starting, stopping and restarting containers |
 | Variables | reading and changing variables, including secret values |
 | Project settings | creating and changing projects, domains and previews |
 | Backups | making, downloading, restoring and deleting backups |
 
-You can also limit it to certain projects, devices and IP addresses. For example, a key for a CI job might have *Deploy and roll back* on one project. Points to know:
+You can also limit it to certain projects and, under *More limits*, to devices and IP addresses. For example, a key for a CI job might have *Deploy* on one project. Points to know:
 
 - **Project settings** decides what a project runs, so a key with it could run something that prints the project's variables. Give it only where *Variables* would be acceptable too.
 - A key limited to projects or devices can't use fleet-wide routes (overview, activity, alerts), rename projects, join a shared network, or mount another project's volume. A key limited to projects can't create new ones.

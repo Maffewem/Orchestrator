@@ -14,15 +14,29 @@ const roleHelp: Record<Role, string> = {
   admin: "Everything except managing keys, webhooks and accounts.",
 };
 
-const permissions: { id: KeyPermission; label: string; hint: string }[] = [
-  { id: "view", label: "View", hint: "Projects, deployments, devices and usage. Variables show names only." },
-  { id: "logs", label: "View logs", hint: "Follow container logs." },
-  { id: "deploy", label: "Deploy and roll back", hint: "Deploy, retry and go back to an earlier deployment." },
-  { id: "control", label: "Start and stop", hint: "Start, stop and restart containers." },
-  { id: "env", label: "Variables", hint: "Read and change variables, including secret values." },
-  { id: "settings", label: "Project settings", hint: "Change what a project runs, its domains and previews. This can expose its variables too." },
-  { id: "backups", label: "Backups", hint: "Make, download, restore and delete backups." },
+const permissions: { id: KeyPermission; label: string }[] = [
+  { id: "view", label: "View" },
+  { id: "logs", label: "Logs" },
+  { id: "deploy", label: "Deploy and roll back" },
+  { id: "control", label: "Start and stop" },
+  { id: "backups", label: "Backups" },
+  { id: "env", label: "Variables" },
+  { id: "settings", label: "Project settings" },
 ];
+
+/** Ready-made sets of permissions, so most keys need one choice instead of seven. */
+const presets: { id: string; label: string; hint: string; perms: KeyPermission[] }[] = [
+  { id: "view", label: "View only", hint: "Sees projects and their status. Variables show names only.", perms: ["view"] },
+  { id: "deploy", label: "Deploy", hint: "Deploy, roll back, start, stop and read logs.", perms: ["view", "logs", "deploy", "control"] },
+];
+
+const samePerms = (a: KeyPermission[], b: KeyPermission[]) => a.length === b.length && a.every((p) => b.includes(p));
+
+/** A limited key's permissions in a few words. */
+function whatFor(a: KeyAccess): string {
+  const preset = presets.find((p) => samePerms(p.perms, a.permissions));
+  return preset?.label ?? permissions.filter((p) => a.permissions.includes(p.id)).map((p) => p.label).join(", ");
+}
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -109,7 +123,7 @@ function Keys() {
               <Td>
                 {k.access ? (
                   <>
-                    <span className="text-sm">{permissions.filter((p) => k.access!.permissions.includes(p.id)).map((p) => p.label).join(", ")}</span>
+                    <span className="text-sm">{whatFor(k.access)}</span>
                     <div className="text-xs text-neutral-500">{where(k.access)}</div>
                   </>
                 ) : <Badge tone={k.role === "admin" ? "warn" : "neutral"}>{k.role}</Badge>}
@@ -165,16 +179,21 @@ function Scope({ label, all, options, value, onChange }: { label: string; all: s
 function KeyForm({ initial, onClose, onDone }: { initial?: ApiKey; onClose: () => void; onDone: (token?: string) => void }) {
   const projects = usePoll(api.projects, 0);
   const devices = usePoll(api.devices, 0);
+  const had = initial?.access;
   const [name, setName] = useState(initial?.name ?? "");
-  const [kind, setKind] = useState<Role | "limited">(initial?.role ?? "limited");
-  const [perms, setPerms] = useState<KeyPermission[]>(initial?.access?.permissions ?? ["view"]);
-  const [forProjects, setForProjects] = useState<string[] | null>(initial?.access?.projects?.length ? initial.access.projects : null);
-  const [forDevices, setForDevices] = useState<string[] | null>(initial?.access?.devices?.length ? initial.access.devices : null);
-  const [addresses, setAddresses] = useState<string[]>(initial?.access?.addresses ?? []);
+  // A preset's id, "custom" for hand-picked permissions, or a whole role as "role:<name>".
+  const [can, setCan] = useState(had ? (presets.find((p) => samePerms(p.perms, had.permissions))?.id ?? "custom") : initial ? `role:${initial.role}` : "view");
+  const [perms, setPerms] = useState<KeyPermission[]>(had?.permissions ?? ["view"]);
+  const [forProjects, setForProjects] = useState<string[] | null>(had?.projects?.length ? had.projects : null);
+  const [forDevices, setForDevices] = useState<string[] | null>(had?.devices?.length ? had.devices : null);
+  const [addresses, setAddresses] = useState<string[]>(had?.addresses ?? []);
   const [days, setDays] = useState(90);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const nothingPicked = kind === "limited" && (forProjects?.length === 0 || forDevices?.length === 0);
+  const role = can.startsWith("role:") ? (can.slice(5) as Role) : null;
+  const preset = presets.find((p) => p.id === can);
+  const nothingPicked = !role && (forProjects?.length === 0 || forDevices?.length === 0);
+  const hint = role ? `${roleHelp[role]} On every project and device.` : preset ? preset.hint : undefined;
   return (
     <Modal title={initial ? `Edit ${initial.name}` : "Create API key"} onClose={onClose}>
       <form
@@ -183,7 +202,7 @@ function KeyForm({ initial, onClose, onDone }: { initial?: ApiKey; onClose: () =
           e.preventDefault();
           setBusy(true);
           setError(null);
-          const what = kind === "limited" ? { access: { permissions: perms, projects: forProjects ?? [], devices: forDevices ?? [], addresses } } : { role: kind };
+          const what = role ? { role } : { access: { permissions: preset?.perms ?? perms, projects: forProjects ?? [], devices: forDevices ?? [], addresses } };
           try {
             if (initial) {
               await api.updateApiKey(initial.id, { name, ...what });
@@ -195,38 +214,45 @@ function KeyForm({ initial, onClose, onDone }: { initial?: ApiKey; onClose: () =
           }
         }}
       >
-        <Field label="Name" hint="What will use it, such as GitHub Actions or Home Assistant.">
-          <input className={inputClass} autoFocus={!initial} value={name} onChange={(e) => setName(e.target.value)} />
+        <Field label="Name">
+          <input className={inputClass} autoFocus={!initial} placeholder="e.g. GitHub Actions" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Access" hint={kind === "limited" ? "Only what you tick below." : roleHelp[kind]}>
-          <select className={inputClass} value={kind} onChange={(e) => setKind(e.target.value as Role | "limited")}>
-            <option value="limited">Limited (recommended)</option>
-            <option value="viewer">Whole viewer role</option>
-            <option value="operator">Whole operator role</option>
-            <option value="admin">Whole admin role</option>
+        <Field label="It can" hint={hint}>
+          <select
+            className={inputClass}
+            value={can}
+            onChange={(e) => {
+              if (e.target.value === "custom" && preset) setPerms(preset.perms); // start from what was chosen
+              setCan(e.target.value);
+            }}
+          >
+            {presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            <option value="custom">Choose permissions…</option>
+            <optgroup label="Whole role, no limits">
+              {(initial?.role === "viewer") && <option value="role:viewer">Viewer</option>}
+              <option value="role:operator">Operator</option>
+              <option value="role:admin">Admin</option>
+            </optgroup>
           </select>
         </Field>
-        {kind === "limited" && (
-          <>
-            <Field as="div" label="It can">
-              <div className="space-y-2">
-                {permissions.map((p) => (
-                  <label key={p.id} className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" className="mt-1" disabled={p.id === "view"} checked={perms.includes(p.id)} onChange={(e) => setPerms((v) => (e.target.checked ? [...v, p.id] : v.filter((x) => x !== p.id)))} />
-                    <span><span className="font-medium">{p.label}</span> <span className="text-neutral-500">{p.hint}</span></span>
-                  </label>
-                ))}
-              </div>
-            </Field>
-            <Scope label="Projects" all="All projects" options={projects.data ?? undefined} value={forProjects} onChange={setForProjects} />
-            <Scope label="Devices" all="All devices" options={devices.data ?? undefined} value={forDevices} onChange={setForDevices} />
-            <Field as="div" label="Works from (optional)" hint="IP addresses or ranges, such as 192.168.0.0/24. Press Enter after each one. Empty means anywhere.">
-              <ChipInput value={addresses} onChange={setAddresses} placeholder="Anywhere" />
-            </Field>
-          </>
+        {can === "custom" && (
+          <div>
+            <div className="grid grid-cols-2 gap-x-4 rounded-lg border border-neutral-200 p-2" role="group" aria-label="Permissions">
+              {permissions.filter((p) => p.id !== "view").map((p) => (
+                <label key={p.id} className="flex min-h-9 items-center gap-2 px-1 text-sm">
+                  <input type="checkbox" checked={perms.includes(p.id)} onChange={(e) => setPerms((v) => (e.target.checked ? [...v, p.id] : v.filter((x) => x !== p.id)))} />
+                  {p.label}
+                </label>
+              ))}
+            </div>
+            {(perms.includes("settings") || perms.includes("env")) && (
+              <p className="mt-1 text-xs text-neutral-500">{perms.includes("env") ? "Variables include secret values." : "Changing what a project runs can expose its variables."}</p>
+            )}
+          </div>
         )}
+        {!role && <Scope label="Projects" all="All projects" options={projects.data ?? undefined} value={forProjects} onChange={setForProjects} />}
         {!initial && (
-          <Field label="Expires" hint="Short-lived keys limit the damage of a leak.">
+          <Field label="Expires">
             <select className={inputClass} value={days} onChange={(e) => setDays(Number(e.target.value))}>
               <option value={30}>In 30 days</option>
               <option value={90}>In 90 days</option>
@@ -235,9 +261,20 @@ function KeyForm({ initial, onClose, onDone }: { initial?: ApiKey; onClose: () =
             </select>
           </Field>
         )}
+        {!role && (
+          <details open={!!(had?.devices?.length || had?.addresses?.length)}>
+            <summary className="cursor-pointer select-none py-1 text-sm font-medium text-neutral-600">More limits</summary>
+            <div className="mt-2 space-y-4">
+              <Scope label="Devices" all="All devices" options={devices.data ?? undefined} value={forDevices} onChange={setForDevices} />
+              <Field as="div" label="IP addresses" hint="Where the key works from. Press Enter after each one, such as 192.168.0.0/24.">
+                <ChipInput value={addresses} onChange={setAddresses} placeholder="Anywhere" />
+              </Field>
+            </div>
+          </details>
+        )}
         {error && <ErrorNote>{error}</ErrorNote>}
-        {nothingPicked && <p className="text-sm text-neutral-500">Tick at least one {forProjects?.length === 0 ? "project" : "device"}, or choose all.</p>}
-        <div className="flex justify-end gap-2">
+        <div className="flex items-center justify-end gap-2">
+          {nothingPicked && <p className="mr-auto text-sm text-neutral-500">Tick at least one {forProjects?.length === 0 ? "project" : "device"}.</p>}
           <Button type="button" onClick={onClose}>Cancel</Button>
           <Button variant="primary" loading={busy} disabled={!name.trim() || nothingPicked}>{initial ? "Save" : "Create key"}</Button>
         </div>

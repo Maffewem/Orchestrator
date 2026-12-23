@@ -1,3 +1,5 @@
+import { Lock } from "lucide-react";
+import { encryptedNeeds, missingEncrypted } from "../components/VolumeWizard";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Network } from "lucide-react";
@@ -26,6 +28,7 @@ export default function ClusterPage() {
   useCrumbs([{ label: "Cluster" }]);
   const { data, error, reload } = usePoll(api.cluster, 5000);
   const devices = usePoll(api.devices, 10000).data ?? [];
+  const projects = usePoll(api.projects, 10000);
   const [err, setErr] = useState("");
   const [grace, setGrace] = useState(120);
   useEffect(() => {
@@ -154,6 +157,8 @@ export default function ClusterPage() {
             <div className="space-y-3">
               {data.workers.map((w) => {
                 const p = w.policy;
+                const needs = encryptedNeeds(projects.data?.find((x) => x.id === w.project_id)?.runtime.volumes, devices.find((d) => d.id === w.device_id)?.host.encrypted);
+                const canTake = devices.filter((d) => d.id !== w.device_id && missingEncrypted(needs, d.host.encrypted).length === 0);
                 return (
                   <Card key={w.project_id}>
                     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3">
@@ -191,6 +196,12 @@ export default function ClusterPage() {
                         {p.failover && (w.targets ?? []).filter((t) => !t.fits).map((t) => (
                           <p key={t.device_id} className="basis-full text-xs text-amber-700">Capacity warning: {t.device} {(t.problems ?? []).join(", ")}</p>
                         ))}
+                        {needs.length > 0 && (
+                          <p className="flex basis-full items-start gap-1.5 text-xs text-neutral-500">
+                            <Lock className="mt-0.5 size-3 shrink-0 text-ok" />
+                            <span>Encrypted data. {canTake.length > 0 ? `Can move to ${canTake.map((d) => d.name).join(", ")}.` : `No other device has an encrypted disk at ${needs.join(", ")}, so it stays where it is.`}</span>
+                          </p>
+                        )}
                         {w.last_failover && (
                           <p className="basis-full text-xs text-neutral-500">
                             Failed over from {w.last_failover.from_name} to {w.last_failover.to_name} {ago(w.last_failover.at)}

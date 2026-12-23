@@ -438,7 +438,7 @@ export default function GuidedProject(p: {
             <div>
               <p className="text-sm font-medium">Data to keep</p>
               <p className="mb-3 text-xs text-neutral-500">Anything outside these folders is lost each time the app is updated.</p>
-              <VolumeList lines={lines(p.volumes)} onAdd={() => setVolWizard(true)} onRemove={(i) => p.setVolumes(lines(p.volumes).filter((_, j) => j !== i).join("\n"))} />
+              <VolumeList lines={lines(p.volumes)} encrypted={p.devices?.find((d) => d.id === p.device)?.host.encrypted} onAdd={() => setVolWizard(true)} onRemove={(i) => p.setVolumes(lines(p.volumes).filter((_, j) => j !== i).join("\n"))} />
             </div>
           )}
         </div>
@@ -484,7 +484,7 @@ export default function GuidedProject(p: {
         </div>
       </div>
       {problem && <p className="text-right text-sm text-neutral-500 sm:hidden">{problem}</p>}
-      {volWizard && <VolumeWizard workerName={p.name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(p.volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => p.setVolumes([...lines(p.volumes), l].join("\n"))} />}
+      {volWizard && <VolumeWizard encrypted={p.devices?.find((d) => d.id === p.device)?.host.encrypted} workerName={p.name} image={source.type === "image" ? source.image?.trim() || undefined : undefined} existing={lines(p.volumes)} onClose={() => setVolWizard(false)} onAdd={(l) => p.setVolumes([...lines(p.volumes), l].join("\n"))} />}
     </form>
   );
 }

@@ -1,3 +1,4 @@
+import { encryptedNeeds, missingEncrypted } from "../components/VolumeWizard";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useCan } from "../components/auth";
 import { Shell } from "../components/Streams";
@@ -837,6 +838,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
   const isStack = p.source.type === "compose";
   const source = devices.data?.find((d) => d.id === p.device_id);
   const sourceDown = source?.status === "offline";
+  const needs = encryptedNeeds(p.runtime.volumes, source?.host.encrypted);
   // The current device stays in the list, labelled and disabled, so it is clear where the project runs now.
   const choices = (devices.data ?? []).filter((d) => d.id === p.device_id || !d.maintenance);
   return (
@@ -860,9 +862,13 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
                 <option key={d.id} value={d.id} disabled title="The project already runs on this device">
                   {d.name} (current device)
                 </option>
+              ) : missingEncrypted(needs, d.host.encrypted).length > 0 ? (
+                <option key={d.id} value={d.id} disabled>
+                  {d.name} (no encrypted disk)
+                </option>
               ) : (
                 <option key={d.id} value={d.id}>
-                  {d.name} ({d.host.arch}
+                  {needs.length > 0 ? "\u{1F512} " : ""}{d.name} ({d.host.arch}
                   {d.status === "offline" ? ", offline" : ""}
                   {freeSpace(d) ? `, ${freeSpace(d)}` : ""})
                 </option>
@@ -870,6 +876,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
             )}
           </select>
           {source && <p className="mt-1 text-xs text-neutral-500">Currently on {source.name}. Pick a different device to move it to.</p>}
+          {needs.length > 0 && <p className="mt-1 text-xs text-neutral-500">Its data is encrypted, so it only moves to a device with an unlocked encrypted disk at {needs.join(", ")}.</p>}
         </Field>
         {isStack && (
           <p className="text-sm text-neutral-500">

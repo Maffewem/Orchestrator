@@ -448,6 +448,7 @@ func diskReport(ctx context.Context) (api.DiskReport, []mountEntry, error) {
 	if err != nil {
 		return api.DiskReport{}, nil, err
 	}
+	nodes = withoutImages(nodes)
 	mounts := readMounts()
 	persistent := fstabEntries()
 	rep := api.DiskReport{Disks: buildDisks(nodes, systemMountpoints(mounts), persistent, statUsed), Shares: []api.DiskShare{}, Board: boardModel()}
@@ -461,6 +462,19 @@ func diskReport(ctx context.Context) (api.DiskReport, []mountEntry, error) {
 		}
 	}
 	return rep, mounts, nil
+}
+
+// withoutImages hides the loop devices behind encrypted container files; they are listed as
+// encrypted volumes, not as disks.
+func withoutImages(nodes []lsblkNode) []lsblkNode {
+	var out []lsblkNode
+	for _, n := range nodes {
+		if n.Type == "loop" && strings.HasPrefix(readSys("/sys/block/"+n.Name+"/loop/backing_file"), imageDir+"/") {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // --- guards (pure, so they are unit tested) ---
@@ -548,6 +562,10 @@ func (a *Agent) diskAction(ctx context.Context, c api.Command) (string, error) {
 		}
 		b, err := json.Marshal(rep)
 		return string(b), err
+	case api.ActionDiskEncrypt:
+		return diskEncrypt(ctx, c.Args)
+	case api.ActionDiskUnlock:
+		return a.diskUnlock(ctx, c.Args)
 	case api.ActionDiskFormat:
 		return diskFormat(ctx, c.Args)
 	case api.ActionDiskPartition:
@@ -555,7 +573,7 @@ func (a *Agent) diskAction(ctx context.Context, c api.Command) (string, error) {
 	case api.ActionDiskMount:
 		return diskMount(ctx, c.Args)
 	case api.ActionDiskUnmount:
-		return diskUnmount(ctx, c.Args)
+		return a.diskUnmount(ctx, c.Args)
 	case api.ActionShareMount:
 		return shareMount(ctx, c.Args)
 	}
@@ -751,10 +769,16 @@ func ensureEmptyDir(mp string) error {
 	return nil
 }
 
-func diskUnmount(ctx context.Context, args map[string]string) (string, error) {
+func (a *Agent) diskUnmount(ctx context.Context, args map[string]string) (string, error) {
 	mp := args["mountpoint"]
 	if err := checkMountpoint(mp); err != nil {
 		return "", err
+	}
+	if args["delete"] == "1" {
+		return a.diskDelete(ctx, mp, args["confirm"])
+	}
+	if msg, ok, err := a.diskLock(ctx, mp); ok {
+		return msg, err
 	}
 	rep, _, err := diskReport(ctx)
 	if err != nil {

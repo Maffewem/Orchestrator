@@ -70,6 +70,8 @@ type Config struct {
 }
 
 type Server struct {
+	unlockTried sync.Map // LUKS uuid -> time.Time of the last unlock asked for
+
 	identity         ed25519.PrivateKey // proves to agents that this is their server; see discover.go
 	netNotes         netNotices         // recent network changes per device; see connectivity.go
 	routes           []routeInfo        // the registered API routes, for the OpenAPI document

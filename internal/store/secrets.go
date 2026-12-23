@@ -36,7 +36,7 @@ var sensitiveSettings = map[string]bool{
 
 // sensitivePrefixes are families of settings that hold secrets: each device's Cloudflare Tunnel
 // token lives in "tunnel:<device id>".
-var sensitivePrefixes = []string{"tunnel:"}
+var sensitivePrefixes = []string{"tunnel:", "diskkey:"}
 
 func isSensitive(key string) bool {
 	if sensitiveSettings[key] {

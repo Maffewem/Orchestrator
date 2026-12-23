@@ -281,6 +281,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.unlockDisks(ctx, d, req.Host)
 	cmds, err := s.store.DispatchCommands(ctx, d.ID)
 	if err != nil {
 		s.internal(w, err)
@@ -294,6 +295,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			cmds[i].Args["join_token"] = s.takePlain(r, cmds[i].ID)
 		}
 	}
+	s.addDiskKeys(ctx, d.ID, cmds)
 	s.signCommands(cmds)
 	cancel, _ := s.store.RecentlyCancelled(ctx, d.ID, time.Now().Add(-15*time.Minute))
 	writeJSON(w, http.StatusOK, api.HeartbeatResponse{
@@ -392,7 +394,13 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		if !res.OK {
 			s.event(r.Context(), d.ID, "error", "disk.list", fmt.Sprintf("Listing disks on %s failed: %s", d.Name, res.Error))
 		}
-	case api.ActionDiskFormat, api.ActionDiskPartition, api.ActionDiskMount, api.ActionDiskUnmount, api.ActionShareMount:
+	case api.ActionDiskFormat, api.ActionDiskPartition, api.ActionDiskMount, api.ActionDiskUnmount, api.ActionShareMount, api.ActionDiskEncrypt, api.ActionDiskUnlock:
+		if c.Action == api.ActionDiskEncrypt {
+			s.finishDiskEncrypt(r.Context(), c, res.OK)
+		}
+		if res.OK && c.Args["delete"] == "1" && c.Args["uuid"] != "" {
+			s.setJSON(r.Context(), diskKeySetting(c.Args["uuid"]), diskKey{}) // the volume is gone
+		}
 		// The audit trail records the outcome next to the request, with who asked.
 		state, level := "succeeded", "info"
 		if !res.OK {

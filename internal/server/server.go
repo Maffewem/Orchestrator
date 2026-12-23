@@ -93,9 +93,10 @@ type Server struct {
 	cfdMu            sync.Mutex
 	cfMgmtURL        string // Cloudflare tunnel log stream endpoint; empty means the default (tests override it)
 	tunnelLogs       tunnelLogHub
-	cfdLatest        string    // newest cloudflared release, see tunnel_update.go
-	cfdTried         time.Time // last lookup, successful or not
-	cfdURL           string    // release lookup URL; tests point it elsewhere
+	tunnelCreate     sync.Mutex // one tunnel is created at a time, so a device never gets two
+	cfdLatest        string     // newest cloudflared release, see tunnel_update.go
+	cfdTried         time.Time  // last lookup, successful or not
+	cfdURL           string     // release lookup URL; tests point it elsewhere
 	mig              migrations
 	links            sync.Map      // device id -> whether its last heartbeat used HTTPS
 	migratePoll      time.Duration // test hook; 2s when zero
@@ -392,6 +393,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/devices/{id}/tunnel", s.handleGetTunnel)
 	admin("GET /api/devices/{id}/tunnel/logs", s.handleTunnelLogs)
 	admin("PUT /api/devices/{id}/tunnel", s.handleSetTunnel)
+	admin("POST /api/devices/{id}/tunnel/create", s.handleCreateTunnel)
 	admin("PUT /api/devices/{id}/tunnel/routes", s.handleSetTunnelRoutes)
 	admin("GET /api/projects/{id}/tunnel", s.handleGetProjectTunnel)
 	admin("PUT /api/projects/{id}/tunnel", s.handleSetProjectTunnel)

@@ -110,7 +110,7 @@ func TestCheckAddress(t *testing.T) {
 	defer site.Close()
 	host := strings.TrimPrefix(site.URL, "http://")
 	check := func(ips ...string) domainCheck {
-		return checkAddress(context.Background(), host, ips, []string{"http"})
+		return checkAddress(context.Background(), host, ips, []string{"http"}, false)
 	}
 	if v := check("127.0.0.1"); !v.OK || v.Status != 200 {
 		t.Errorf("answering site: %+v", v)

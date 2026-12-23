@@ -608,9 +608,14 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 			removed = true
 		}
 	}
+	was := s.directHosts(r.Context(), p)
 	if err := s.store.DeleteProject(r.Context(), p.ID); err != nil {
 		s.internal(w, err)
 		return
+	}
+	if p.DeviceID != "" {
+		s.dropTunnelRoutes(r.Context(), p, removed)
+		s.releaseDNS(r.Context(), p, was)
 	}
 	defer s.syncProxy(context.WithoutCancel(r.Context()), p.DeviceID)
 	_ = s.store.SetSetting(r.Context(), settingEnvWatch+p.ID, "")

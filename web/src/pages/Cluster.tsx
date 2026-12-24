@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { Network } from "lucide-react";
+import { Network, Wrench } from "lucide-react";
 import { api, ApiError, type ClusterPolicy, type ClusterView, type ReplicaInfo } from "../api";
 import { confirmDialog, confirmWithOption } from "../components/dialogs";
 import { useCrumbs } from "../components/Layout";
@@ -22,10 +22,24 @@ export function ReplicaBadge({ st, onRetry }: { st: ReplicaInfo; onRetry?: () =>
   return <span><Badge tone="warn">waiting for the server to deploy it</Badge>{retry}</span>;
 }
 
+// The main copy's state. A copy that isn't up is only described, since the server doesn't place it.
+function MainBadge({ st }: { st: ReplicaInfo }) {
+  if (!st.online) return <Badge tone="bad">offline</Badge>;
+  if (st.running) return <Badge tone="ok">running</Badge>;
+  return <Badge tone="warn">{st.state || "container not found"}</Badge>;
+}
+
+const inMaintenance = (
+  <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-black">
+    <Wrench className="size-3" aria-hidden /> in maintenance
+  </span>
+);
+
 export default function ClusterPage() {
   useCrumbs([{ label: "Cluster" }]);
   const { data, error, reload } = usePoll(api.cluster, 5000);
-  const devices = usePoll(api.devices, 10000).data ?? [];
+  // Monitor-only devices never run workers, so they aren't offered anywhere here.
+  const devices = (usePoll(api.devices, 10000).data ?? []).filter((d) => !d.host.monitor_only);
   const [err, setErr] = useState("");
   const [grace, setGrace] = useState(120);
   useEffect(() => {
@@ -87,7 +101,7 @@ export default function ClusterPage() {
     <>
       <PageHeader
         title={<span className="flex items-center gap-2">Cluster <Badge tone="info">Beta</Badge></span>}
-        description="Let workers move to another device when their own goes offline. A failover restores the newest backup on the server into a new container on the chosen device, so data written since that backup is lost. Failover never runs on its own until you turn it on here and choose the workers."
+        description="Let workers move to another device when their own goes offline. A failover restores the newest backup on the server into a new container on the chosen device, so data written since that backup is lost. Failover never runs on its own until you turn it on here and choose the workers. It never moves a worker onto a device that already runs a copy of it."
       />
       {(error || err) && <ErrorNote>{error || err}</ErrorNote>}
       {!data ? (
@@ -162,6 +176,8 @@ export default function ClusterPage() {
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-2.5 py-0.5">
                           {w.device || "(unknown device)"} <span className="text-neutral-500">(main)</span>
                           {w.url && <a href={w.url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">{w.url.replace("http://", "")}</a>}
+                          {w.main && <MainBadge st={w.main} />}
+                          {w.main?.maintenance && inMaintenance}
                         </span>
                         {(p.replicas ?? []).map((id) => {
                           const d = devices.find((x) => x.id === id);
@@ -171,7 +187,8 @@ export default function ClusterPage() {
                             <span key={id} className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-neutral-200 px-2.5 py-0.5">
                               {name}
                               {st?.url && st.running && <a href={st.url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">{st.url.replace("http://", "")}</a>}
-                              {st ? <ReplicaBadge st={st} onRetry={() => run(() => api.retryReplica(w.project_id, id))} /> : d?.maintenance ? <Badge tone="warn">in maintenance</Badge> : null}
+                              {st ? <ReplicaBadge st={st} onRetry={() => run(() => api.retryReplica(w.project_id, id))} /> : null}
+                              {d?.maintenance && (!st || st.running) && inMaintenance}
                               <button type="button" aria-label={`Remove the copy on ${name}`} title={`Remove the copy on ${name}`} onClick={() => toggleReplica(w, id, name, false)} className="text-neutral-400 hover:text-red-600">×</button>
                             </span>
                           );
@@ -191,11 +208,11 @@ export default function ClusterPage() {
                         {p.failover && (w.targets ?? []).filter((t) => !t.fits).map((t) => (
                           <p key={t.device_id} className="basis-full text-xs text-amber-700">Capacity warning: {t.device} {(t.problems ?? []).join(", ")}</p>
                         ))}
-                        {w.last_failover && (
+                        {w.last_failover && !w.last_failover.home && w.device !== w.last_failover.from_name && (
                           <p className="basis-full text-xs text-neutral-500">
                             Failed over from {w.last_failover.from_name} to {w.last_failover.to_name} {ago(w.last_failover.at)}
                             {w.last_failover.with_data ? " with the newest backup" : " without data"}
-                            {w.last_failover.home ? "" : "; waiting for the original device to return"}.
+                            ; waiting for the original device to return.
                           </p>
                         )}
                       </div>
@@ -209,7 +226,7 @@ export default function ClusterPage() {
                         <div>
                           <p className="mb-1 font-medium">Allowed devices <span className="font-normal text-neutral-500">(none ticked means any online device)</span></p>
                           <div className="flex flex-wrap gap-x-5 gap-y-1">
-                            {devices.filter((d) => d.id !== w.device_id).map((d) => (
+                            {devices.filter((d) => d.id !== w.device_id && !(p.replicas ?? []).includes(d.id)).map((d) => (
                               <label key={d.id} className="flex items-center gap-1.5">
                                 <input type="checkbox" checked={(p.allowed ?? []).includes(d.id)} onChange={(e) => setPolicy(w.project_id, p, { allowed: e.target.checked ? [...(p.allowed ?? []), d.id] : (p.allowed ?? []).filter((x) => x !== d.id) })} />
                                 {d.name}

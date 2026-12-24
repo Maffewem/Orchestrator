@@ -335,6 +335,9 @@ func (s *Server) capacityReport(ctx context.Context, devices []*store.Device, pr
 		}
 	}
 	for _, d := range devices {
+		if d.Host.MonitorOnly {
+			continue // never runs workers, so it isn't part of the picture
+		}
 		_, mem, disk := freeOn(d)
 		dc := deviceCapacity{DeviceID: d.ID, Device: d.Name, Cores: d.Host.CPUs, MemFree: mem, DiskFree: disk, Online: !d.Offline, Workers: len(byDev[d.ID]), CanLose: true}
 		reserved := map[string]workerNeed{}

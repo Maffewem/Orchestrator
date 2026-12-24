@@ -1,6 +1,7 @@
 // Entering maintenance mode: choose whether to move the workers first, where each should go,
 // and follow the moves.
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { api, type Device, type Migration, type Project } from "../api";
 import { bytes, usePoll } from "../lib";
 import { freePort, hostPortKeys, recommend, type Need, type Room } from "../recommend";
@@ -315,12 +316,68 @@ function Choice({ checked, onSelect, title, text, recommended }: { checked: bool
   );
 }
 
+// Containers Orchestrator runs for its own purposes, which aren't the person's workers.
+const SYSTEM_CONTAINERS = /^orchestrator(-agent|-proxy|-tunnel|-cloudflared)?$/;
+
+/**
+ * What runs on the device but isn't moved from this dialog: extra copies (replicas) of workers
+ * that live elsewhere, and containers no worker manages. Listed so that nothing goes down unannounced.
+ */
+function useOthers(d: Device, mine: Project[], all: Project[]) {
+  const [replicas, setReplicas] = useState<{ id: string; name: string; main: string }[] | null>(null);
+  // The devices that already run a copy of each worker, by project ID.
+  const [copies, setCopies] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    api
+      .cluster()
+      .then((c) => {
+        setCopies(Object.fromEntries(c.workers.map((w) => [w.project_id, w.policy.replicas ?? []])));
+        setReplicas(c.workers.filter((w) => w.device_id !== d.id && w.policy.replicas?.includes(d.id)).map((w) => ({ id: w.project_id, name: w.name, main: w.device })));
+      })
+      .catch(() => setReplicas([]));
+  }, [d.id]);
+  const known = new Set([...mine, ...all.filter((p) => replicas?.some((r) => r.id === p.id))].map(containerName));
+  const containers = d.containers.filter(
+    (c) => (c.state === "running" || c.state === "restarting") && !known.has(c.name) && !(c.compose_project && known.has(c.compose_project)) && !SYSTEM_CONTAINERS.test(c.name),
+  );
+  return { replicas, containers, copies };
+}
+
+function Others({ d, replicas, containers }: { d: Device; replicas: { id: string; name: string; main: string }[]; containers: Device["containers"] }) {
+  if (!replicas.length && !containers.length) return null;
+  return (
+    <div className="rounded-md border border-neutral-200">
+      <div className="border-b border-neutral-100 px-3 py-2">
+        <p className="font-medium">Also running on {d.name}</p>
+        <p className="text-xs text-neutral-500">These stay on {d.name} and are down only while it is off.</p>
+      </div>
+      <ul className="divide-y divide-neutral-100">
+        {replicas.map((r) => (
+          <li key={r.id} className="px-3 py-2">
+            {r.name}
+            <span className="block text-xs text-neutral-500">
+              One of its copies. Another keeps running on {r.main || "another device"}. Manage copies on the <Link className="underline" to="/cluster">Cluster page</Link>.
+            </span>
+          </li>
+        ))}
+        {containers.map((c) => (
+          <li key={c.id} className="px-3 py-2">
+            {c.name}
+            <span className="block truncate text-xs text-neutral-500">Container not managed by a worker · {c.image}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: () => void; onDone: () => void }) {
   const projects = usePoll(api.projects, 0);
   const devices = usePoll(api.devices, 0);
   const mine = (projects.data ?? []).filter((p: Project) => p.device_id === d.id);
   const targets = (devices.data ?? []).filter((t) => t.id !== d.id && !t.maintenance && t.status === "online" && !t.host.monitor_only);
   const needs = useNeeds(d, mine);
+  const others = useOthers(d, mine, projects.data ?? []);
   const [note, setNote] = useState("");
   const [hours, setHours] = useState(0);
   const [choice, setChoice] = useState<"move" | "stay">("move");
@@ -332,9 +389,11 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const best = recommend(needs ?? [], targets.map(roomOf), d.host.arch);
+  // A device that already runs a copy of a worker isn't a destination for it: moving there would overwrite that copy.
+  const canTake = (project: string, device: string) => !others.copies[project]?.includes(device);
+  const best = recommend(needs ?? [], targets.map(roomOf), d.host.arch, canTake);
   const dest = (p: Project) => picked[p.id] ?? best[p.id] ?? "";
-  const loaded = !!projects.data && !!devices.data && (mine.length === 0 || needs !== null);
+  const loaded = !!projects.data && !!devices.data && others.replicas !== null && (mine.length === 0 || needs !== null);
   const canMove = mine.length > 0 && targets.length > 0;
   const move = canMove && choice === "move";
   const chosen = move ? mine.filter((p) => dest(p)) : [];
@@ -423,7 +482,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
         ) : !loaded ? (
           <p className="text-neutral-500">Checking workers and devices…</p>
         ) : mine.length === 0 ? (
-          <p>No workers are running on this device. New workers will be placed on other devices.</p>
+          <p>{others.replicas?.length || others.containers.length ? "There are no workers to move." : "No workers are running on this device."} New workers will be placed on other devices.</p>
         ) : (
           <>
             <p>
@@ -453,7 +512,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
                         </span>
                         <select className={`${inputClass} w-full`} value={dest(p)} onChange={(e) => setPicked({ ...picked, [p.id]: e.target.value })} aria-label={`Move ${p.name} to`}>
                           <option value="">Stay on {d.name}</option>
-                          {targets.map((t) => (
+                          {targets.filter((t) => canTake(p.id, t.id)).map((t) => (
                             <option key={t.id} value={t.id}>
                               {t.name}
                               {best[p.id] === t.id ? " (recommended)" : ""}
@@ -475,7 +534,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
                                   value={changes[p.id]?.[port]}
                                   resolved={!clashesFor(p).some((x) => x.key === c.key)}
                                   onChange={(next) => setChanges({ ...changes, [p.id]: { ...changes[p.id], [port]: next } })}
-                                  others={targets}
+                                  others={targets.filter((o) => canTake(p.id, o.id))}
                                 />
                               </div>
                             );
@@ -501,6 +560,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
             )}
           </>
         )}
+        {moving.length === 0 && loaded && <Others d={d} replicas={others.replicas ?? []} containers={others.containers} />}
         {moving.length === 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Reason (optional)">

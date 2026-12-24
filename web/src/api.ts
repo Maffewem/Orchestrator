@@ -1572,6 +1572,7 @@ export interface ClusterView {
     device: string;
     policy: ClusterPolicy;
     replicas?: ReplicaInfo[];
+    main?: ReplicaInfo;
     url?: string;
     targets?: TargetFit[];
     need?: { cores?: number; mem?: number; disk?: number };

@@ -12,7 +12,7 @@ import { EventList } from "./Activity";
 import { DeploymentRow } from "./Projects";
 import { DeviceSummary } from "./Devices";
 import { MaintenanceModal, MovesFrom } from "../components/Maintenance";
-import { ago, bytes, bytesOrDash, pct, uptime, usePoll } from "../lib";
+import { ago, bytes, bytesOrDash, maintenanceReason, pct, uptime, usePoll } from "../lib";
 import { confirmDialog } from "../components/dialogs";
 import { DeviceHardwareActions, HardwareTab, useIdentifying } from "../components/DeviceHardware";
 import Disks from "../components/Disks";
@@ -661,11 +661,6 @@ function DeviceSettings({ d, onSaved }: { d: Device; onSaved: () => void }) {
       </Card>
     </div>
   );
-}
-
-/** Hides the automatic reasons older versions stored when a device was added in maintenance mode. */
-function maintenanceReason(note?: string) {
-  return note && note !== "Set up in maintenance mode" && note !== "Added in maintenance mode" ? note : "";
 }
 
 /**

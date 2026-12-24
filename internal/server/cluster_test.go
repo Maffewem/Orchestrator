@@ -415,3 +415,20 @@ func TestEachCopyHasItsOwnAddress(t *testing.T) {
 		t.Fatalf("addresses: main %q replicas %+v", v.MainURL, v.Replicas)
 	}
 }
+
+// Failover must never choose a device in maintenance, one only monitored, or one with its own copy.
+func TestFailoverSkipsMaintenanceAndMonitorOnly(t *testing.T) {
+	s := &Server{}
+	ok := api.HostInfo{Capabilities: []string{api.CapBackup}}
+	monitor := ok
+	monitor.MonitorOnly = true
+	got := s.failoverCandidates(&store.Project{DeviceID: "src"}, ClusterPolicy{Replicas: []string{"d"}}, []*store.Device{
+		{ID: "d", Host: ok},
+		{ID: "a", Host: ok, Maintenance: true},
+		{ID: "b", Host: monitor},
+		{ID: "c", Host: ok},
+	})
+	if len(got) != 1 || got[0].ID != "c" {
+		t.Fatalf("candidates: %+v", got)
+	}
+}

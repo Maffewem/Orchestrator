@@ -147,3 +147,11 @@ body {
     justify-content: flex-end;
   }
 }
+
+/* Inputs fill their container unless a width utility says otherwise. As a component it sits below
+   utilities, so "w-24" and friends win; a w-full utility in the base class would override them. */
+@layer components {
+  .field-width {
+    width: 100%;
+  }
+}

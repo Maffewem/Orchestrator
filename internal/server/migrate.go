@@ -201,6 +201,9 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if dst.Offline {
 		return none, http.StatusConflict, errors.New(dst.Name + " is offline")
 	}
+	if slices.Contains(s.clusterPolicy(ctx, p.ID).Replicas, dst.ID) {
+		return none, http.StatusConflict, errors.New(dst.Name + " already runs a copy of " + p.Name + ", which a move would overwrite. Remove that copy on the Cluster page first, or choose another device")
+	}
 	var useBackup *store.Backup
 	if withData && src != nil {
 		switch {

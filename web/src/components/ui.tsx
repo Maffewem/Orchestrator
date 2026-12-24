@@ -377,7 +377,7 @@ export function Field({ label, hint, children, as = "label" }: { label: string; 
 }
 
 export const inputClass =
-  "block w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm placeholder:text-neutral-400 focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none";
+  "block field-width rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm placeholder:text-neutral-400 focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none";
 
 /** A secret input that is hidden by default, with an eye button to reveal what was typed. */
 export function SecretInput({ className = inputClass, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {

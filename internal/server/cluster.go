@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -130,8 +131,10 @@ func (s *Server) failoverCandidates(p *store.Project, pol ClusterPolicy, devices
 	var out []*store.Device
 	for _, d := range devices {
 		switch {
-		case d.ID == p.DeviceID, d.Offline, d.Maintenance:
+		case d.ID == p.DeviceID, d.Offline, d.Maintenance, d.Host.MonitorOnly:
 			continue
+		case slices.Contains(pol.Replicas, d.ID):
+			continue // it runs its own copy: moving there would restore over that copy's data
 		case len(allowed) > 0 && !allowed[d.ID]:
 			continue
 		case p.Source.Type == store.SourceCompose && !hasCap(d, api.CapCompose):
@@ -408,6 +411,8 @@ type clusterWorker struct {
 	Policy    ClusterPolicy   `json:"policy"`
 	Failover  *failoverRecord `json:"last_failover,omitempty"`
 	Replicas  []replicaState  `json:"replicas,omitempty"`
+	// Main describes the main copy the way Replicas describe the others. Stacks have no single container.
+	Main *replicaState `json:"main,omitempty"`
 	URL       string          `json:"url,omitempty"`
 	// Targets are the devices a failover could move it to, and whether it fits on each.
 	Targets []targetFit `json:"targets,omitempty"`
@@ -503,6 +508,13 @@ func (s *Server) handleGetCluster(w http.ResponseWriter, r *http.Request) {
 		}
 		if d := byID[p.DeviceID]; d != nil {
 			cw.URL = copyURL(p, d, true)
+			if p.Source.Type != store.SourceCompose {
+				m := &replicaState{DeviceID: d.ID, Device: d.Name, Online: !d.Offline, Maintenance: d.Maintenance}
+				if c := findByName(d, serviceOf(p)); c != nil {
+					m.ContainerID, m.State, m.Running = c.ID, c.State, c.State == "running"
+				}
+				cw.Main = m
+			}
 		}
 		v.Workers = append(v.Workers, cw)
 	}

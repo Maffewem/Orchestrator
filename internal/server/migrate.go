@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Maffewem/Orchestrator/internal/agent"
 	"github.com/Maffewem/Orchestrator/internal/api"
 	"github.com/Maffewem/Orchestrator/internal/store"
 )
@@ -65,6 +68,12 @@ type MigrationView struct {
 	WorkerSeen time.Time `json:"worker_seen_at,omitempty"`
 	Bytes      int64     `json:"bytes,omitempty"` // data moved so far in this stage
 	TotalBytes int64     `json:"total_bytes,omitempty"`
+
+	// Ports are the host ports the move takes on the new device, so another move can't claim them.
+	Ports []string `json:"ports,omitempty"`
+	// OldPorts and OldWebPort restore changed ports if the server restarts during the move.
+	OldPorts   []string `json:"old_ports,omitempty"`
+	OldWebPort string   `json:"old_web_port,omitempty"`
 }
 
 type migrations struct {
@@ -141,6 +150,8 @@ type migrateRequest struct {
 	// FromBackup restores the newest backup on the server instead of copying live data. It is for
 	// a source device that is offline.
 	FromBackup bool `json:"from_backup"`
+	// PortChanges publishes the worker on other host ports on the new device, keyed by the old port.
+	PortChanges map[string]string `json:"port_changes,omitempty"`
 }
 
 func (s *Server) handleMigrateProject(w http.ResponseWriter, r *http.Request) {
@@ -228,10 +239,24 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 		return none, http.StatusConflict, err
 	}
 
+	ports, err := changedPorts(p.Runtime.Ports, req.PortChanges)
+	if err != nil {
+		return none, http.StatusBadRequest, err
+	}
+
 	s.mig.mu.Lock()
 	if v := s.mig.byProject[p.ID]; v != nil && v.Status == migRunning {
 		s.mig.mu.Unlock()
 		return none, http.StatusConflict, errors.New("a migration of this project is already running")
+	}
+	// Checked under the lock, so two moves started together can't both take a port.
+	var claimed []string
+	if !isStack && dedicatedFor(p, dst.ID) == nil {
+		claimed = hostPortKeys(ports)
+		if err := s.portProblem(p, dst, ports); err != nil {
+			s.mig.mu.Unlock()
+			return none, http.StatusConflict, err
+		}
 	}
 	if s.mig.byProject == nil {
 		s.mig.byProject, s.mig.transfers = map[string]*MigrationView{}, map[string]string{}
@@ -240,7 +265,10 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if src != nil {
 		from, fromID = src.Name, src.ID
 	}
-	v := &MigrationView{Status: migRunning, Step: "Starting", From: from, To: dst.Name, FromID: fromID, ToID: dst.ID, Started: time.Now().UTC(), Log: []string{}}
+	v := &MigrationView{Status: migRunning, Step: "Starting", From: from, To: dst.Name, FromID: fromID, ToID: dst.ID, Started: time.Now().UTC(), Log: []string{}, Ports: claimed}
+	if len(req.PortChanges) > 0 {
+		v.OldPorts, v.OldWebPort = p.Runtime.Ports, p.Runtime.WebPort
+	}
 	s.mig.byProject[p.ID] = v
 	first := *v // the goroutine below mutates v, so the response gets a copy
 	if s.mig.persist != nil {
@@ -249,7 +277,7 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	s.mig.mu.Unlock()
 
 	s.event(ctx, dst.ID, "warning", "project.migrate", fmt.Sprintf("Moving %s from %s to %s", p.Name, from, dst.Name))
-	go s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup)
+	go s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup, req.PortChanges)
 	return first, http.StatusAccepted, nil
 }
 
@@ -284,6 +312,9 @@ func (s *Server) recoverMigrations(ctx context.Context) {
 				msg = fmt.Sprintf("The server restarted during the move. %s is now on %s: check that its data arrived (a migration backup is on the Backups page) and stop the old container yourself if it is still running.", p.Name, v.To)
 			} else if v.FromID != "" {
 				p.DeviceID = v.FromID
+				if v.OldPorts != nil {
+					p.Runtime.Ports, p.Runtime.WebPort = v.OldPorts, v.OldWebPort
+				}
 				s.store.UpdateProject(ctx, p)
 				s.syncProxy(ctx, v.ToID)
 				s.syncProxy(ctx, v.FromID)
@@ -404,7 +435,7 @@ func (s *Server) waitFor(ctx context.Context, timeout time.Duration, cond func()
 	}
 }
 
-func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource bool, useBackup *store.Backup) {
+func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource bool, useBackup *store.Backup, portChanges map[string]string) {
 	m := &s.mig
 	fail := func(err error) {
 		m.update(p.ID, func(v *MigrationView) {
@@ -502,14 +533,18 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	oldDevice := p.DeviceID
 	p.DeviceID = dst.ID
 	undoAddress := adoptCopyAddress(p, oldDevice, dst.ID) // the destination's own address setting, if it has one
+	before := p.Runtime
+	applyPortChanges(&p.Runtime, portChanges)
 	if err := s.store.UpdateProject(ctx, p); err != nil {
 		undoAddress()
+		p.Runtime = before
 		fail(err)
 		return
 	}
 	revert := func() {
 		restartSource()
 		undoAddress()
+		p.Runtime.Ports, p.Runtime.WebPort, p.Runtime.PortNames = before.Ports, before.WebPort, before.PortNames
 		p.DeviceID = oldDevice
 		s.store.UpdateProject(ctx, p)
 		s.syncProxy(ctx, dst.ID)
@@ -595,7 +630,7 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	m.stage(p.ID, stageSwitch, "Switching over to "+dst.Name)
 	s.syncProxy(ctx, dst.ID)
 	s.syncProxy(ctx, oldDevice)
-	for _, line := range s.moveTunnelRoutes(ctx, p, oldDevice, dst) {
+	for _, line := range s.moveTunnelRoutes(ctx, p, oldDevice, dst, portChanges) {
 		m.step(p.ID, line)
 	}
 	s.logDomainMoves(ctx, p, dst)
@@ -653,4 +688,88 @@ func (s *Server) logDomainMoves(ctx context.Context, p *store.Project, dst *stor
 		return
 	}
 	s.mig.step(p.ID, "Update DNS for "+strings.Join(hosts, ", ")+" to point at "+strings.Join(ips, ", ")+" ("+dst.Name+")")
+}
+
+// changedPorts returns the mappings with their host ports replaced as asked.
+func changedPorts(ports []string, changes map[string]string) ([]string, error) {
+	for old, to := range changes {
+		if n, err := strconv.Atoi(to); err != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("port %q for %s should be a number from 1 to 65535", to, old)
+		}
+	}
+	out := make([]string, len(ports))
+	for i, m := range ports {
+		base, proto, hasProto := strings.Cut(m, "/")
+		parts := strings.Split(base, ":")
+		if len(parts) >= 2 {
+			host := len(parts) - 2 // host:container or ip:host:container
+			if to, ok := changes[parts[host]]; ok {
+				parts[host] = to
+			}
+		}
+		out[i] = strings.Join(parts, ":")
+		if hasProto {
+			out[i] += "/" + proto
+		}
+	}
+	return out, nil
+}
+
+// applyPortChanges moves a worker to its new host ports, along with the settings keyed by them.
+// It builds new values, so a copy of the runtime taken earlier keeps the old ones.
+func applyPortChanges(rt *store.Runtime, changes map[string]string) {
+	if len(changes) == 0 {
+		return
+	}
+	rt.Ports, _ = changedPorts(rt.Ports, changes)
+	if to, ok := changes[rt.WebPort]; ok {
+		rt.WebPort = to
+	}
+	names := map[string]string{}
+	for host, name := range rt.PortNames {
+		if to, ok := changes[host]; ok {
+			host = to
+		}
+		names[host] = name
+	}
+	if len(names) > 0 {
+		rt.PortNames = names
+	}
+}
+
+// hostPortKeys lists the host ports of the mappings as "port/protocol".
+func hostPortKeys(ports []string) []string {
+	var out []string
+	for _, m := range ports {
+		base, proto, ok := strings.Cut(m, "/")
+		if !ok {
+			proto = "tcp"
+		}
+		if parts := strings.Split(base, ":"); len(parts) >= 2 {
+			out = append(out, parts[len(parts)-2]+"/"+proto)
+		}
+	}
+	return out
+}
+
+// portProblem says why the worker's ports can't be published on dst: a container there holds
+// one, or another move on its way there will. Other processes are only seen by the agent, during
+// the deployment. The caller holds s.mig.mu.
+func (s *Server) portProblem(p *store.Project, dst *store.Device, ports []string) error {
+	bad := agent.ContainerPortConflicts(api.DeploySpec{Service: serviceOf(p), Ports: ports}, dst.Containers)
+	if len(bad) > 0 {
+		return fmt.Errorf("port conflict on %s: %s", dst.Name, bad[0])
+	}
+	want := hostPortKeys(ports)
+	for id, v := range s.mig.byProject {
+		if id == p.ID || v.Status != migRunning || v.ToID != dst.ID {
+			continue
+		}
+		for _, port := range v.Ports {
+			if slices.Contains(want, port) {
+				return fmt.Errorf("port conflict on %s: port %s is taken by another worker that is moving there", dst.Name, port)
+			}
+		}
+	}
+	return nil
 }

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, type Device, type Migration, type Project } from "../api";
 import { bytes, usePoll } from "../lib";
-import { recommend, type Need, type Room } from "../recommend";
+import { freePort, hostPortKeys, recommend, type Need, type Room } from "../recommend";
 import { encryptedNeeds, missingEncrypted } from "./VolumeWizard";
 import { Badge, Button, ErrorNote, Field, inputClass, Modal } from "./ui";
 
@@ -27,7 +27,77 @@ const roomOf = (t: Device): Room => ({
   memoryUsed: t.metrics.memory_used,
   diskTotal: t.metrics.disk_total,
   diskUsed: t.metrics.disk_used,
+  usedPorts: published(t).map((x) => x.key),
 });
+
+/** Host ports running containers publish on a device, with who holds each. */
+const published = (t: Device, except?: string) =>
+  t.containers
+    .filter((c) => (c.state === "running" || c.state === "restarting") && c.name !== except)
+    .flatMap((c) => (c.ports ?? []).filter((x) => x.public_port).map((x) => ({ key: `${x.public_port}/${x.type}`, by: c.name })));
+
+/** The host ports a project needs on a device: none for stacks or a dedicated address, which can't be checked or can't clash. */
+export const portsNeeded = (p: Project) => (p.source.type === "compose" || p.runtime.dedicated ? [] : hostPortKeys(p.runtime.ports));
+
+const changed = (key: string, changes: Record<string, string> = {}) => {
+  const [port, proto] = key.split("/");
+  return `${changes[port] || port}/${proto}`;
+};
+
+export interface Clash {
+  key: string;
+  by: string;
+}
+
+/** Ports of p, after any changes, that are already taken on t or wanted by another worker moving there. */
+export function clashes(p: Project, t: Device, changes: Record<string, string> = {}, alsoMoving: { name: string; ports: string[] }[] = []): Clash[] {
+  const taken = [...published(t, containerName(p)), ...alsoMoving.flatMap((o) => o.ports.map((key) => ({ key, by: o.name })))];
+  return portsNeeded(p).flatMap((key) => {
+    const hit = taken.find((x) => x.key === changed(key, changes));
+    return hit ? [{ key, by: hit.by }] : [];
+  });
+}
+
+/**
+ * The choices for a port that is already taken: another port here, or (through the caller) another
+ * device. It stays on screen while a new port is typed, so the input keeps its place.
+ */
+export function PortFix({ p, t, clash, value, resolved, onChange, others }: { p: Project; t: Device; clash: Clash; value?: string; resolved: boolean; onChange: (port: string) => void; others: Device[] }) {
+  const [port, proto] = clash.key.split("/");
+  const suggestion = freePort(clash.key, [...published(t).map((x) => x.key), ...portsNeeded(p)]);
+  const free = others.filter((o) => o.id !== t.id && clashes(p, o).length === 0).map((o) => o.name);
+  return (
+    <div className={`space-y-2 rounded-md border p-2.5 text-xs ${resolved ? "border-neutral-200" : "border-amber-300 bg-amber-50/60"}`}>
+      <p>
+        <strong>
+          Port {port}/{proto} is taken on {t.name}
+        </strong>{" "}
+        by {clash.by}.
+        {!resolved && (free.length ? ` It is free on ${free.join(" and ")}: choose that device, or use another port.` : " Use another port, or leave the worker where it is.")}
+      </p>
+      {value === undefined ? (
+        <Button size="sm" onClick={() => onChange(suggestion)}>
+          Use port {suggestion} on {t.name}
+        </Button>
+      ) : (
+        <label className="flex items-center gap-2">
+          Use port
+          <input className={`${inputClass} w-24`} inputMode="numeric" maxLength={5} value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))} />
+          {!resolved && <span className="text-amber-700">{value ? "Also taken" : "Enter a port"}</span>}
+        </label>
+      )}
+    </div>
+  );
+}
+
+/** The changes to send: only for ports that actually clash on the chosen device. */
+export const neededChanges = (p: Project, t: Device, changes: Record<string, string> = {}, alsoMoving: { name: string; ports: string[] }[] = []) =>
+  Object.fromEntries(
+    clashes(p, t, {}, alsoMoving)
+      .map((c) => c.key.split("/")[0])
+      .filter((port) => changes[port])
+      .map((port) => [port, changes[port]]),
+  );
 
 /** Current memory, CPU and volume size of each worker, where the device reports them. Stacks have no single figure. */
 function useNeeds(d: Device, mine: Project[]): Need[] | null {
@@ -38,11 +108,12 @@ function useNeeds(d: Device, mine: Project[]): Need[] | null {
     Promise.all(
       mine.map(async (p): Promise<Need> => {
         if (p.source.type === "compose") return { id: p.id };
+        const ports = portsNeeded(p);
         try {
           const w = await api.workerMetrics(d.id, containerName(p), "1h");
-          return { id: p.id, memory: w.current?.mem, cpu: w.current?.cpu, disk: w.volumes.reduce((sum, v) => sum + Math.max(v.size, 0), 0) || undefined };
+          return { id: p.id, ports, memory: w.current?.mem, cpu: w.current?.cpu, disk: w.volumes.reduce((sum, v) => sum + Math.max(v.size, 0), 0) || undefined };
         } catch {
-          return { id: p.id };
+          return { id: p.id, ports };
         }
       }),
     ).then((n) => live && setNeeds(n));
@@ -256,6 +327,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
   const [choice, setChoice] = useState<"move" | "stay">("move");
   // Destinations the person picked; anything not picked follows the recommendation. "" means stay.
   const [picked, setPicked] = useState<Record<string, string>>({});
+  const [changes, setChanges] = useState<Record<string, Record<string, string>>>({});
   const [started, setStarted] = useState<Record<string, Migration | string>>({});
   const [moving, setMoving] = useState<Project[]>([]);
   const [busy, setBusy] = useState(false);
@@ -273,6 +345,17 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
   const move = canMove && choice === "move";
   const chosen = move ? mine.filter((p) => dest(p)) : [];
   const staying = mine.length - chosen.length;
+  // Ports that workers listed earlier will take on the same device.
+  const ahead = (p: Project) =>
+    chosen
+      .slice(0, Math.max(chosen.indexOf(p), 0))
+      .filter((o) => dest(o) === dest(p))
+      .map((o) => ({ name: o.name, ports: portsNeeded(o).map((k) => changed(k, changes[o.id])) }));
+  const clashesFor = (p: Project) => {
+    const t = targets.find((x) => x.id === dest(p));
+    return t ? clashes(p, t, changes[p.id], ahead(p)) : [];
+  };
+  const blocked = chosen.filter((p) => clashesFor(p).length > 0).length;
 
   const running = Object.entries(started).filter(([, v]) => typeof v !== "string" && v.status === "running").map(([id]) => id);
   useEffect(() => {
@@ -291,7 +374,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
   const enter = async () => {
     setBusy(true);
     setError(null);
-    const going = chosen.map((p) => ({ p, to: dest(p) }));
+    const going = chosen.map((p) => ({ p, to: dest(p), port_changes: neededChanges(p, targets.find((t) => t.id === dest(p))!, changes[p.id], ahead(p)) }));
     try {
       await api.updateDevice(d.id, { maintenance: true, maintenance_note: note, maintenance_hours: hours });
       onDone();
@@ -301,9 +384,9 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
       }
       // Moved projects leave this device's list, so remember what was here.
       setMoving(mine);
-      for (const { p, to } of going) {
+      for (const { p, to, port_changes } of going) {
         try {
-          const m = await api.migrateProject(p.id, { device_id: to, with_data: p.source.type !== "compose", stop_source: true });
+          const m = await api.migrateProject(p.id, { device_id: to, with_data: p.source.type !== "compose", stop_source: true, port_changes });
           setStarted((s) => ({ ...s, [p.id]: m }));
         } catch (err) {
           setStarted((s) => ({ ...s, [p.id]: err instanceof Error ? err.message : String(err) }));
@@ -380,9 +463,30 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
                             <option key={t.id} value={t.id}>
                               {t.name}
                               {best[p.id] === t.id ? " (recommended)" : ""}
+                              {clashes(p, t).length ? " (port in use)" : ""}
                             </option>
                           ))}
                         </select>
+                        {(() => {
+                          const t = targets.find((x) => x.id === dest(p));
+                          if (!t) return null;
+                          return clashes(p, t, {}, ahead(p)).map((c) => {
+                            const port = c.key.split("/")[0];
+                            return (
+                              <div key={c.key} className="sm:col-span-2">
+                                <PortFix
+                                  p={p}
+                                  t={t}
+                                  clash={c}
+                                  value={changes[p.id]?.[port]}
+                                  resolved={!clashesFor(p).some((x) => x.key === c.key)}
+                                  onChange={(next) => setChanges({ ...changes, [p.id]: { ...changes[p.id], [port]: next } })}
+                                  others={targets.filter((o) => canTake(p.id, o.id))}
+                                />
+                              </div>
+                            );
+                          });
+                        })()}
                       </li>
                     );
                   })}
@@ -423,8 +527,8 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button onClick={onClose}>{moving.length ? "Close" : "Cancel"}</Button>
           {moving.length === 0 && (
-            <Button variant={!move && mine.length ? "danger" : "primary"} disabled={busy || !loaded || (move && chosen.length === 0)} onClick={enter}>
-              {move ? (chosen.length ? `Move ${chosen.length} and enter maintenance` : "Choose a destination") : mine.length ? "Enter without moving" : "Enter maintenance mode"}
+            <Button variant={!move && mine.length ? "danger" : "primary"} disabled={busy || !loaded || (move && (chosen.length === 0 || blocked > 0))} onClick={enter}>
+              {move ? (blocked ? `Fix ${blocked} port conflict${blocked === 1 ? "" : "s"} to continue` : chosen.length ? `Move ${chosen.length} and enter maintenance` : "Choose a destination") : mine.length ? "Enter without moving" : "Enter maintenance mode"}
             </Button>
           )}
         </div>

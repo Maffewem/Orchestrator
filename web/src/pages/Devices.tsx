@@ -2,12 +2,13 @@ import { useCan } from "../components/auth";
 import { IdentifyToggle } from "../components/DeviceHardware";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Search, Server } from "lucide-react";
+import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Search, Server, Wrench } from "lucide-react";
 import { api, type Device } from "../api";
 import { useCrumbs } from "../components/Layout";
 import { Badge, Button, Card, CodeBlock, Empty, Field, HealthBadge, Loading, Meter, Modal, PageHeader, StatusDot, Toggle, inputClass, SecretInput } from "../components/ui";
 import { Pager, usePaged } from "../components/Pager";
 import { ago, bytesOrDash, cx, pct, usePoll } from "../lib";
+import { MaintenanceDetail, maintenanceRow, MaintenanceStatus } from "../components/MaintenanceStatus";
 
 const STEPS = ["Basics", "Networking", "Options", "Install"] as const;
 
@@ -273,11 +274,11 @@ function DeviceTitle({ d }: { d: Device }) {
   return (
     <div className="min-w-0">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-        <StatusDot status={d.status} />
+        {d.maintenance ? <Wrench className="size-4 shrink-0 text-amber-600" aria-hidden /> : <StatusDot status={d.status} />}
         <span className="truncate">{d.name}</span>
-        <HealthBadge health={d.health} status={d.status} />
-        {d.maintenance && <Badge tone="warn">Maintenance</Badge>}
+        {d.maintenance ? <MaintenanceStatus d={d} /> : <HealthBadge health={d.health} status={d.status} />}
       </p>
+      {d.maintenance && <MaintenanceDetail d={d} />}
       <p className="mt-1 flex text-xs text-neutral-500">
         <DeviceSummary d={d} />
       </p>
@@ -311,6 +312,7 @@ export default function DevicesPage() {
     const list = (data ?? []).filter((d) => {
       if (status === "online" && d.status !== "online") return false;
       if (status === "offline" && d.status !== "offline") return false;
+      if (status === "maintenance" && !d.maintenance) return false;
       if (status === "attention" && (d.status !== "online" || d.health === "ok") && !d.maintenance) return false;
       if (label !== "all" && !d.labels.includes(label)) return false;
       if (!needle) return true;
@@ -325,7 +327,7 @@ export default function DevicesPage() {
   }, [data, q, status, label, sort, desc]);
 
   const paged = usePaged(shown, "devices");
-  const rowClass = (d: Device) => cx("hover:bg-neutral-50", identifying(d) && "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400");
+  const rowClass = (d: Device) => cx(d.maintenance ? maintenanceRow : "hover:bg-neutral-50", identifying(d) && "animate-pulse bg-amber-50 ring-2 ring-inset ring-amber-400");
   const pick = (k: SortKey) => {
     const nd = k === sort ? !desc : k !== "name";
     setSort(k);
@@ -373,6 +375,7 @@ export default function DevicesPage() {
               <option value="online">Online</option>
               <option value="offline">Offline</option>
               <option value="attention">Needs attention</option>
+              <option value="maintenance">In maintenance</option>
             </select>
             {labels.length > 0 && (
               <select className={cx(inputClass, "w-auto")} value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Filter by label">

@@ -230,7 +230,7 @@ export function ImportContainers({ containers, onDone }: { containers: FleetCont
   return (
     <>
       {devices.size > 1 && (
-        <select className={inputClass.replace("w-full", "w-auto")} value={id} onChange={(e) => setDevice(e.target.value)} aria-label="Device to import from">
+        <select className={`${inputClass} w-auto`} value={id} onChange={(e) => setDevice(e.target.value)} aria-label="Device to import from">
           {[...devices].map(([k, name]) => (
             <option key={k} value={k}>
               {name}

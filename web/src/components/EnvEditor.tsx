@@ -4,7 +4,7 @@ import { mergeEnv, parseEnvDoc, SECRET_RE, serializeDoc, serializeEnv, type EnvD
 import { cx } from "../lib";
 import { inputClass as baseInput } from "./ui";
 
-const inputClass = baseInput.replace("w-full", "min-w-0");
+const inputClass = baseInput.replace("field-width", "min-w-0");
 
 /**
  * Environment variables as a line-by-line table or one raw box. `value` holds

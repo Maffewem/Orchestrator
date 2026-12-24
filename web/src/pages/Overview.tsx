@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { Boxes, Rocket, Server } from "lucide-react";
+import { Boxes, Rocket, Server, Wrench } from "lucide-react";
 import { useState } from "react";
 import { api, type Device, type Event } from "../api";
 import { Section, useCrumbs } from "../components/Layout";
@@ -12,6 +12,7 @@ import { cx } from "../lib";
 import { SetupBanner } from "./Setup";
 import Attention from "../components/Attention";
 import { isNotable } from "../attention";
+import { MaintenanceDetail, MaintenanceStatus } from "../components/MaintenanceStatus";
 
 function Stat({ label, value, sub, tone }: { label: string; value: number | string; sub?: string; tone?: "ok" | "warn" | "bad" }) {
   return (
@@ -34,7 +35,11 @@ export default function OverviewPage() {
   if (!o || !devices.data) return <Loading />;
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "project";
 
-  const inMaint = devices.data.filter((d) => d.maintenance);
+  // A device being worked on is expected to be offline, so it doesn't turn the count red.
+  const inMaint = devices.data.filter((d) => d.maintenance).length;
+  // Nor does being offline for maintenance count as needing attention.
+  const critical = o.devices.critical - devices.data.filter((d) => d.maintenance && d.status === "offline" && d.health === "critical").length;
+  const unexpectedOffline = devices.data.some((d) => d.status === "offline" && !d.maintenance);
 
   return (
     <>
@@ -44,25 +49,9 @@ export default function OverviewPage() {
 
       {devices.data.length > 0 && projects.data && <Attention devices={devices.data} projects={projects.data} onChanged={() => { devices.reload(); projects.reload(); }} />}
 
-      {inMaint.length > 0 && (
-        <div className="mb-6 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          {inMaint.length === 1 ? "1 device is in maintenance mode. No new workloads will be scheduled on it:" : `${inMaint.length} devices are in maintenance mode. No new workloads will be scheduled on them:`}{" "}
-          {inMaint
-            .map((d, i) => (
-              <span key={d.id}>
-                {i > 0 && ", "}
-                <Link className="font-medium underline" to={`/devices/${d.id}`}>
-                  {d.name}
-                </Link>
-                {d.maintenance_note && d.maintenance_note !== "Set up in maintenance mode" ? ` (${d.maintenance_note})` : ""}
-              </span>
-            ))}
-        </div>
-      )}
-
       <div className="mb-8 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Devices online" value={`${o.devices.online}/${o.devices.total}`} sub={o.devices.offline ? `${o.devices.offline} offline` : "All responding"} tone={o.devices.offline ? "bad" : undefined} />
-        <Stat label="Needs attention" value={o.devices.warning + o.devices.critical} sub={`${o.devices.critical} critical, ${o.devices.warning} warning`} tone={o.devices.critical ? "bad" : o.devices.warning ? "warn" : undefined} />
+        <Stat label="Devices online" value={`${o.devices.online}/${o.devices.total}`} sub={[o.devices.offline ? `${o.devices.offline} offline` : inMaint ? "" : "All responding", inMaint ? `${inMaint} in maintenance` : ""].filter(Boolean).join(", ")} tone={unexpectedOffline ? "bad" : inMaint ? "warn" : undefined} />
+        <Stat label="Needs attention" value={o.devices.warning + critical} sub={`${critical} critical, ${o.devices.warning} warning`} tone={critical ? "bad" : o.devices.warning ? "warn" : undefined} />
         <Stat label="Containers running" value={`${o.containers.running}/${o.containers.total}`} sub={`${o.containers.stopped} stopped`} />
         <Stat label="Projects" value={projects.data?.length ?? "—"} sub={`${deployments.data?.filter((d) => d.status === "running" || d.status === "queued").length ?? 0} deploying now`} />
       </div>
@@ -89,20 +78,28 @@ export default function OverviewPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {devices.data.map((d) => (
               <Link key={d.id} to={`/devices/${d.id}`}>
-                <Card className="h-full overflow-hidden transition-shadow hover:shadow-md">
-                  <div className={cx("h-1", d.status === "offline" || d.health === "critical" ? "bg-bad" : d.health === "warning" ? "bg-warn" : "bg-ok")} />
+                <Card className={cx("h-full overflow-hidden transition-shadow hover:shadow-md", d.maintenance && "border-amber-500 bg-amber-50/70")}>
+                  <div className={cx("h-1", d.maintenance ? "bg-amber-500" : d.status === "offline" || d.health === "critical" ? "bg-bad" : d.health === "warning" ? "bg-warn" : "bg-ok")} />
                   <div className="p-4">
                     <div className="mb-3 flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="flex items-center gap-2 truncate font-medium">
-                          <StatusDot status={d.status} />
+                          {d.maintenance ? <Wrench className="size-4 shrink-0 text-amber-600" aria-hidden /> : <StatusDot status={d.status} />}
                           {d.name}
                         </p>
                         <p className="mt-0.5 truncate text-xs text-neutral-500">{d.host.model || d.host.platform || d.host.os} · {d.host.arch}</p>
                       </div>
-                      <HealthBadge health={d.health} status={d.status} />
+                      {!d.maintenance && <HealthBadge health={d.health} status={d.status} />}
                     </div>
-                    {d.issues.length > 0 && <p className="mb-3 truncate text-xs text-warn">{d.issues.join(" · ")}</p>}
+                    {d.maintenance && (
+                      <div className="mb-3">
+                        <div className="flex flex-wrap gap-2">
+                          <MaintenanceStatus d={d} />
+                        </div>
+                        <MaintenanceDetail d={d} />
+                      </div>
+                    )}
+                    {d.issues.length > 0 && !(d.maintenance && d.status === "offline") && <p className="mb-3 truncate text-xs text-warn">{d.issues.join(" · ")}</p>}
                     <div className="grid grid-cols-3 gap-3">
                       <Meter label="CPU" value={d.metrics.cpu_percent} />
                       <Meter label="Memory" value={pct(d.metrics.memory_used, d.metrics.memory_total)} />

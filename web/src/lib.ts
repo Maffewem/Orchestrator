@@ -147,3 +147,8 @@ export function freeSpace(d: { metrics: { memory_total: number; memory_used: num
   const free = (total: number, used: number) => (total ? bytes(Math.max(total - used, 0)) : "?");
   return `${free(m.memory_total, m.memory_used)} RAM, ${free(m.disk_total, m.disk_used)} disk free`;
 }
+
+/** The reason given for maintenance, hiding the automatic ones older versions stored when a device was added. */
+export function maintenanceReason(note?: string): string {
+  return note && note !== "Set up in maintenance mode" && note !== "Added in maintenance mode" ? note : "";
+}

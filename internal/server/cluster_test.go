@@ -415,3 +415,44 @@ func TestEachCopyHasItsOwnAddress(t *testing.T) {
 		t.Fatalf("addresses: main %q replicas %+v", v.MainURL, v.Replicas)
 	}
 }
+
+// Failover must never choose a device in maintenance, one only monitored, or one with its own copy.
+func TestFailoverSkipsMaintenanceAndMonitorOnly(t *testing.T) {
+	s := &Server{}
+	ok := api.HostInfo{Capabilities: []string{api.CapBackup}}
+	monitor := ok
+	monitor.MonitorOnly = true
+	got := s.failoverCandidates(&store.Project{DeviceID: "src"}, ClusterPolicy{Replicas: []string{"d"}}, []*store.Device{
+		{ID: "d", Host: ok},
+		{ID: "a", Host: ok, Maintenance: true},
+		{ID: "b", Host: monitor},
+		{ID: "c", Host: ok},
+	})
+	if len(got) != 1 || got[0].ID != "c" {
+		t.Fatalf("candidates: %+v", got)
+	}
+}
+
+func TestMonitorOnlyRefusedAsTarget(t *testing.T) {
+	h := newHarness(t)
+	src, mon := h.register("a"), h.register("ha")
+	if code := h.do("POST", "/api/agent/heartbeat", mon.AgentToken, api.HeartbeatRequest{Host: api.HostInfo{MonitorOnly: true}}, nil); code != http.StatusOK {
+		t.Fatalf("heartbeat: %d", code)
+	}
+	p := &store.Project{Name: "dns", DeviceID: src.DeviceID, Source: store.Source{Type: store.SourceImage, Image: "nginx"}}
+	if err := h.srv.store.CreateProject(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]struct {
+		method, path string
+		body         any
+	}{
+		"replica": {"PUT", "/cluster", ClusterPolicy{Replicas: []string{mon.DeviceID}}},
+		"allowed": {"PUT", "/cluster", ClusterPolicy{Allowed: []string{mon.DeviceID}}},
+		"move":    {"POST", "/migrate", map[string]any{"device_id": mon.DeviceID}},
+	} {
+		if code := h.do(req.method, "/api/projects/"+p.ID+req.path, adminToken, req.body, nil); code != http.StatusConflict {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+}

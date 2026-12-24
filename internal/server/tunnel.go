@@ -419,7 +419,7 @@ func deviceIPv4(d *store.Device) string {
 // moveTunnelRoutes follows a migrated project: its "project:<name>" routes and Tunnel-tab routes leave the old device's
 // tunnel for the new device's, and Cloudflare is updated so the public hostname keeps working.
 // It returns log lines for the migration.
-func (s *Server) moveTunnelRoutes(ctx context.Context, p *store.Project, oldDev string, dst *store.Device) []string {
+func (s *Server) moveTunnelRoutes(ctx context.Context, p *store.Project, oldDev string, dst *store.Device, portChanges map[string]string) []string {
 	oldCfg, ok := s.tunnelConfig(ctx, oldDev)
 	if !ok {
 		return nil
@@ -429,6 +429,11 @@ func (s *Server) moveTunnelRoutes(ctx context.Context, p *store.Project, oldDev 
 		// Routes set from the project's Tunnel tab point at a host port and carry the project ID; the
 		// port comes from the project's own settings, so it is the same on the new device.
 		if rt.Service == "project:"+p.Name || rt.Project == p.ID {
+			// Routes from the project's tab name a host port, which may have changed with the move.
+			if u, err := url.Parse(rt.Service); err == nil && portChanges[u.Port()] != "" {
+				u.Host = net.JoinHostPort(u.Hostname(), portChanges[u.Port()])
+				rt.Service = u.String()
+			}
 			moving = append(moving, rt)
 		} else {
 			keep = append(keep, rt)

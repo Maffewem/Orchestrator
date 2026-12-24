@@ -6,10 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/Maffewem/Orchestrator/internal/agent"
 	"github.com/Maffewem/Orchestrator/internal/api"
 	"github.com/Maffewem/Orchestrator/internal/store"
 )
@@ -23,14 +29,24 @@ const (
 	migRunning = "running"
 	migDone    = "done"
 	migFailed  = "failed"
+	// The stages of a move, in order. A move without data skips the first and third.
+	stageBackup = 1
+	stageDeploy = 2
+	stageCopy   = 3
+	stageSwitch = 4
+	// migJobTimeout is only a backstop. A job that dies is failed by command expiry, which
+	// allows for time spent in line behind other jobs.
+	migJobTimeout = 24 * time.Hour
 	// sourceMigration tags backups made for a migration.
 	sourceMigration = "migration"
 )
 
 // MigrationView is the progress of the latest migration of a project.
 type MigrationView struct {
-	Status   string    `json:"status"`
-	Step     string    `json:"step"`
+	Status string `json:"status"`
+	Step   string `json:"step"`
+	// Stage is how far the move has got, from 1 to migStages, for the progress bar.
+	Stage    int       `json:"stage,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	From     string    `json:"from"`
 	To       string    `json:"to"`
@@ -39,6 +55,25 @@ type MigrationView struct {
 	Started  time.Time `json:"started_at"`
 	Finished time.Time `json:"finished_at,omitempty"`
 	Log      []string  `json:"log"`
+	// StageStarted is when the current stage began.
+	StageStarted time.Time `json:"stage_started_at,omitempty"`
+	// CommandID and Worker are the job the current stage waits on and the device doing it.
+	CommandID string `json:"command_id,omitempty"`
+	WorkerID  string `json:"worker_id,omitempty"`
+	BackupID  string `json:"backup_id,omitempty"`
+
+	// The rest is worked out when the view is read.
+	Queued     bool      `json:"queued,omitempty"` // the device is busy with an earlier job
+	Worker     string    `json:"worker,omitempty"`
+	WorkerSeen time.Time `json:"worker_seen_at,omitempty"`
+	Bytes      int64     `json:"bytes,omitempty"` // data moved so far in this stage
+	TotalBytes int64     `json:"total_bytes,omitempty"`
+
+	// Ports are the host ports the move takes on the new device, so another move can't claim them.
+	Ports []string `json:"ports,omitempty"`
+	// OldPorts and OldWebPort restore changed ports if the server restarts during the move.
+	OldPorts   []string `json:"old_ports,omitempty"`
+	OldWebPort string   `json:"old_web_port,omitempty"`
 }
 
 type migrations struct {
@@ -48,6 +83,8 @@ type migrations struct {
 	byProject map[string]*MigrationView
 	// transfers lets the target device download a backup that came from another device.
 	transfers map[string]string // backup id -> target device id
+	// sent counts the bytes of a backup the target has downloaded so far.
+	sent map[string]*atomic.Int64
 }
 
 func (m *migrations) update(project string, f func(v *MigrationView)) {
@@ -70,6 +107,34 @@ func (m *migrations) step(project, step string) {
 	})
 }
 
+func (m *migrations) stage(project string, n int, step string) {
+	m.update(project, func(v *MigrationView) {
+		v.Stage, v.StageStarted = n, time.Now().UTC()
+		v.CommandID, v.WorkerID = "", ""
+	})
+	m.step(project, step)
+}
+
+// job records what the current stage is waiting on.
+func (m *migrations) job(project, commandID, deviceID string) {
+	m.update(project, func(v *MigrationView) { v.CommandID, v.WorkerID = commandID, deviceID })
+}
+
+// counter returns the download count for a backup being moved, or nil for any other backup.
+func (m *migrations) counter(backupID, deviceID string) *atomic.Int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.transfers[backupID] != deviceID {
+		return nil
+	}
+	if m.sent == nil {
+		m.sent = map[string]*atomic.Int64{}
+	}
+	n := &atomic.Int64{}
+	m.sent[backupID] = n
+	return n
+}
+
 func (m *migrations) mayDownload(backupID, deviceID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -85,6 +150,8 @@ type migrateRequest struct {
 	// FromBackup restores the newest backup on the server instead of copying live data. It is for
 	// a source device that is offline.
 	FromBackup bool `json:"from_backup"`
+	// PortChanges publishes the worker on other host ports on the new device, keyed by the old port.
+	PortChanges map[string]string `json:"port_changes,omitempty"`
 }
 
 func (s *Server) handleMigrateProject(w http.ResponseWriter, r *http.Request) {
@@ -172,10 +239,24 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 		return none, http.StatusConflict, err
 	}
 
+	ports, err := changedPorts(p.Runtime.Ports, req.PortChanges)
+	if err != nil {
+		return none, http.StatusBadRequest, err
+	}
+
 	s.mig.mu.Lock()
 	if v := s.mig.byProject[p.ID]; v != nil && v.Status == migRunning {
 		s.mig.mu.Unlock()
 		return none, http.StatusConflict, errors.New("a migration of this project is already running")
+	}
+	// Checked under the lock, so two moves started together can't both take a port.
+	var claimed []string
+	if !isStack && dedicatedFor(p, dst.ID) == nil {
+		claimed = hostPortKeys(ports)
+		if err := s.portProblem(p, dst, ports); err != nil {
+			s.mig.mu.Unlock()
+			return none, http.StatusConflict, err
+		}
 	}
 	if s.mig.byProject == nil {
 		s.mig.byProject, s.mig.transfers = map[string]*MigrationView{}, map[string]string{}
@@ -184,7 +265,10 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if src != nil {
 		from, fromID = src.Name, src.ID
 	}
-	v := &MigrationView{Status: migRunning, Step: "Starting", From: from, To: dst.Name, FromID: fromID, ToID: dst.ID, Started: time.Now().UTC(), Log: []string{}}
+	v := &MigrationView{Status: migRunning, Step: "Starting", From: from, To: dst.Name, FromID: fromID, ToID: dst.ID, Started: time.Now().UTC(), Log: []string{}, Ports: claimed}
+	if len(req.PortChanges) > 0 {
+		v.OldPorts, v.OldWebPort = p.Runtime.Ports, p.Runtime.WebPort
+	}
 	s.mig.byProject[p.ID] = v
 	first := *v // the goroutine below mutates v, so the response gets a copy
 	if s.mig.persist != nil {
@@ -193,7 +277,7 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	s.mig.mu.Unlock()
 
 	s.event(ctx, dst.ID, "warning", "project.migrate", fmt.Sprintf("Moving %s from %s to %s", p.Name, from, dst.Name))
-	go s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup)
+	go s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup, req.PortChanges)
 	return first, http.StatusAccepted, nil
 }
 
@@ -228,6 +312,9 @@ func (s *Server) recoverMigrations(ctx context.Context) {
 				msg = fmt.Sprintf("The server restarted during the move. %s is now on %s: check that its data arrived (a migration backup is on the Backups page) and stop the old container yourself if it is still running.", p.Name, v.To)
 			} else if v.FromID != "" {
 				p.DeviceID = v.FromID
+				if v.OldPorts != nil {
+					p.Runtime.Ports, p.Runtime.WebPort = v.OldPorts, v.OldWebPort
+				}
 				s.store.UpdateProject(ctx, p)
 				s.syncProxy(ctx, v.ToID)
 				s.syncProxy(ctx, v.FromID)
@@ -264,7 +351,54 @@ func (s *Server) handleGetMigration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no migration has run for this project")
 		return
 	}
+	if cp.Status == migRunning {
+		s.describeProgress(r.Context(), cp)
+	}
 	writeJSON(w, http.StatusOK, cp)
+}
+
+// describeProgress adds what shows a running move is alive: whether its job is still in line,
+// when the device doing it last checked in, and how much data has moved.
+func (s *Server) describeProgress(ctx context.Context, v *MigrationView) {
+	if v.CommandID != "" {
+		ahead, err := s.store.CommandsAhead(ctx, v.CommandID)
+		v.Queued = err == nil && ahead > 0
+	}
+	if d, err := s.store.GetDevice(ctx, v.WorkerID); err == nil {
+		v.Worker, v.WorkerSeen = d.Name, d.LastSeen
+	}
+	b, err := s.store.GetBackup(ctx, v.BackupID)
+	if err != nil {
+		return
+	}
+	switch v.Stage {
+	case stageBackup:
+		parts, _ := filepath.Glob(filepath.Join(s.cfg.BackupDir, b.ID+".*.part"))
+		for _, part := range parts {
+			if st, err := os.Stat(part); err == nil {
+				v.Bytes = st.Size()
+			}
+		}
+	case stageCopy:
+		s.mig.mu.Lock()
+		n := s.mig.sent[b.ID]
+		s.mig.mu.Unlock()
+		if n != nil {
+			v.Bytes, v.TotalBytes = n.Load(), b.Size
+		}
+	}
+}
+
+// countingWriter counts what is written to a response.
+type countingWriter struct {
+	http.ResponseWriter
+	n *atomic.Int64
+}
+
+func (c countingWriter) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 func findByName(d *store.Device, name string) *api.Container {
@@ -301,7 +435,7 @@ func (s *Server) waitFor(ctx context.Context, timeout time.Duration, cond func()
 	}
 }
 
-func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource bool, useBackup *store.Backup) {
+func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource bool, useBackup *store.Backup, portChanges map[string]string) {
 	m := &s.mig
 	fail := func(err error) {
 		m.update(p.ID, func(v *MigrationView) {
@@ -316,17 +450,18 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	var backup *store.Backup
 	if useBackup != nil {
 		backup = useBackup
-		m.step(p.ID, fmt.Sprintf("%s is offline: using the backup from %s", src.Name, useBackup.CreatedAt.Format("2006-01-02 15:04")))
+		m.stage(p.ID, stageBackup, fmt.Sprintf("%s is offline: using the backup from %s", src.Name, useBackup.CreatedAt.Format("2006-01-02 15:04")))
 		m.mu.Lock()
 		m.transfers[backup.ID] = dst.ID
 		m.mu.Unlock()
 		defer func() {
 			m.mu.Lock()
 			delete(m.transfers, backup.ID)
+			delete(m.sent, backup.ID)
 			m.mu.Unlock()
 		}()
 	} else if withData {
-		m.step(p.ID, "Backing up "+name+" on "+src.Name)
+		m.stage(p.ID, stageBackup, "Backing up "+name+" on "+src.Name)
 		c := findByName(src, name)
 		b, err := s.createBackup(ctx, src, c, sourceMigration)
 		if err != nil {
@@ -334,7 +469,9 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 			return
 		}
 		backup = b
-		err = s.waitFor(ctx, 2*time.Hour, func() (bool, error) {
+		m.update(p.ID, func(v *MigrationView) { v.BackupID = b.ID })
+		m.job(p.ID, b.CommandID, src.ID)
+		err = s.waitFor(ctx, migJobTimeout, func() (bool, error) {
 			cur, err := s.store.GetBackup(ctx, b.ID)
 			if err != nil {
 				return false, err
@@ -342,7 +479,10 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 			if cur.Status == store.BackupFailed {
 				return false, fmt.Errorf("backup failed: %s", cur.Error)
 			}
-			return cur.Status == store.BackupComplete, nil
+			if cur.Status == store.BackupComplete {
+				return true, nil
+			}
+			return false, s.commandFailure(ctx, b.CommandID)
 		})
 		if err != nil {
 			fail(fmt.Errorf("backing up %s: %w", name, err))
@@ -354,6 +494,7 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 		defer func() {
 			m.mu.Lock()
 			delete(m.transfers, b.ID)
+			delete(m.sent, b.ID)
 			m.mu.Unlock()
 		}()
 	}
@@ -388,18 +529,22 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	}
 
 	// 2. Point the project at the new device and deploy there.
-	m.step(p.ID, "Deploying to "+dst.Name)
+	m.stage(p.ID, stageDeploy, "Deploying to "+dst.Name)
 	oldDevice := p.DeviceID
 	p.DeviceID = dst.ID
 	undoAddress := adoptCopyAddress(p, oldDevice, dst.ID) // the destination's own address setting, if it has one
+	before := p.Runtime
+	applyPortChanges(&p.Runtime, portChanges)
 	if err := s.store.UpdateProject(ctx, p); err != nil {
 		undoAddress()
+		p.Runtime = before
 		fail(err)
 		return
 	}
 	revert := func() {
 		restartSource()
 		undoAddress()
+		p.Runtime.Ports, p.Runtime.WebPort, p.Runtime.PortNames = before.Ports, before.WebPort, before.PortNames
 		p.DeviceID = oldDevice
 		s.store.UpdateProject(ctx, p)
 		s.syncProxy(ctx, dst.ID)
@@ -420,7 +565,8 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 		fail(err)
 		return
 	}
-	err = s.waitFor(ctx, 45*time.Minute, func() (bool, error) {
+	m.job(p.ID, dep.CommandID, dst.ID)
+	err = s.waitFor(ctx, migJobTimeout, func() (bool, error) {
 		cur, err := s.store.GetDeployment(ctx, dep.ID)
 		if err != nil {
 			return false, err
@@ -442,7 +588,7 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 
 	// 3. Copy the data into the new container.
 	if backup != nil {
-		m.step(p.ID, "Copying data into the new container")
+		m.stage(p.ID, stageCopy, "Copying data into the new container")
 		var target string
 		err := s.waitFor(ctx, 2*time.Minute, func() (bool, error) {
 			d, err := s.store.GetDevice(ctx, dst.ID)
@@ -457,7 +603,9 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 		if err == nil {
 			var cmd *api.Command
 			if cmd, err = s.store.CreateCommand(ctx, dst.ID, api.ActionRestore, target, map[string]string{"backup_id": backup.ID}); err == nil {
-				err = s.waitFor(ctx, 2*time.Hour, func() (bool, error) {
+				m.update(p.ID, func(v *MigrationView) { v.BackupID = backup.ID })
+				m.job(p.ID, cmd.ID, dst.ID)
+				err = s.waitFor(ctx, migJobTimeout, func() (bool, error) {
 					cur, err := s.store.GetCommand(ctx, cmd.ID)
 					if err != nil {
 						return false, err
@@ -479,9 +627,10 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	}
 
 	// 4. Domains follow the project, then the old copy is retired.
+	m.stage(p.ID, stageSwitch, "Switching over to "+dst.Name)
 	s.syncProxy(ctx, dst.ID)
 	s.syncProxy(ctx, oldDevice)
-	for _, line := range s.moveTunnelRoutes(ctx, p, oldDevice, dst) {
+	for _, line := range s.moveTunnelRoutes(ctx, p, oldDevice, dst, portChanges) {
 		m.step(p.ID, line)
 	}
 	s.logDomainMoves(ctx, p, dst)
@@ -506,6 +655,18 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	s.event(ctx, dst.ID, "info", "project.migrate", fmt.Sprintf("%s moved to %s", p.Name, dst.Name))
 }
 
+// commandFailure reports the error of a command that failed or was cancelled.
+func (s *Server) commandFailure(ctx context.Context, id string) error {
+	c, err := s.store.GetCommand(ctx, id)
+	if err != nil {
+		return err
+	}
+	if c.Status == api.CommandFailed || c.Status == api.CommandCancelled {
+		return errors.New("backup failed: " + c.Error)
+	}
+	return nil
+}
+
 // logDomainMoves tells the migration log what happened to the project's domains: with Cloudflare
 // connected the A records were already updated by the proxy sync, otherwise they must be changed by hand.
 func (s *Server) logDomainMoves(ctx context.Context, p *store.Project, dst *store.Device) {
@@ -527,4 +688,88 @@ func (s *Server) logDomainMoves(ctx context.Context, p *store.Project, dst *stor
 		return
 	}
 	s.mig.step(p.ID, "Update DNS for "+strings.Join(hosts, ", ")+" to point at "+strings.Join(ips, ", ")+" ("+dst.Name+")")
+}
+
+// changedPorts returns the mappings with their host ports replaced as asked.
+func changedPorts(ports []string, changes map[string]string) ([]string, error) {
+	for old, to := range changes {
+		if n, err := strconv.Atoi(to); err != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("port %q for %s should be a number from 1 to 65535", to, old)
+		}
+	}
+	out := make([]string, len(ports))
+	for i, m := range ports {
+		base, proto, hasProto := strings.Cut(m, "/")
+		parts := strings.Split(base, ":")
+		if len(parts) >= 2 {
+			host := len(parts) - 2 // host:container or ip:host:container
+			if to, ok := changes[parts[host]]; ok {
+				parts[host] = to
+			}
+		}
+		out[i] = strings.Join(parts, ":")
+		if hasProto {
+			out[i] += "/" + proto
+		}
+	}
+	return out, nil
+}
+
+// applyPortChanges moves a worker to its new host ports, along with the settings keyed by them.
+// It builds new values, so a copy of the runtime taken earlier keeps the old ones.
+func applyPortChanges(rt *store.Runtime, changes map[string]string) {
+	if len(changes) == 0 {
+		return
+	}
+	rt.Ports, _ = changedPorts(rt.Ports, changes)
+	if to, ok := changes[rt.WebPort]; ok {
+		rt.WebPort = to
+	}
+	names := map[string]string{}
+	for host, name := range rt.PortNames {
+		if to, ok := changes[host]; ok {
+			host = to
+		}
+		names[host] = name
+	}
+	if len(names) > 0 {
+		rt.PortNames = names
+	}
+}
+
+// hostPortKeys lists the host ports of the mappings as "port/protocol".
+func hostPortKeys(ports []string) []string {
+	var out []string
+	for _, m := range ports {
+		base, proto, ok := strings.Cut(m, "/")
+		if !ok {
+			proto = "tcp"
+		}
+		if parts := strings.Split(base, ":"); len(parts) >= 2 {
+			out = append(out, parts[len(parts)-2]+"/"+proto)
+		}
+	}
+	return out
+}
+
+// portProblem says why the worker's ports can't be published on dst: a container there holds
+// one, or another move on its way there will. Other processes are only seen by the agent, during
+// the deployment. The caller holds s.mig.mu.
+func (s *Server) portProblem(p *store.Project, dst *store.Device, ports []string) error {
+	bad := agent.ContainerPortConflicts(api.DeploySpec{Service: serviceOf(p), Ports: ports}, dst.Containers)
+	if len(bad) > 0 {
+		return fmt.Errorf("port conflict on %s: %s", dst.Name, bad[0])
+	}
+	want := hostPortKeys(ports)
+	for id, v := range s.mig.byProject {
+		if id == p.ID || v.Status != migRunning || v.ToID != dst.ID {
+			continue
+		}
+		for _, port := range v.Ports {
+			if slices.Contains(want, port) {
+				return fmt.Errorf("port conflict on %s: port %s is taken by another worker that is moving there", dst.Name, port)
+			}
+		}
+	}
+	return nil
 }

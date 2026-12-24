@@ -148,7 +148,11 @@ func (a *Agent) backup(ctx context.Context, containerID, backupID, exclude strin
 }
 
 func (a *Agent) writeArchive(ctx context.Context, w io.Writer, containerID, name string, inspect json.RawMessage, mounts []backupMount, skip []string) error {
-	gz := gzip.NewWriter(w)
+	// Fastest level: on a Pi, compression rather than the network or disk limits how quickly data moves.
+	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 
 	man, err := json.MarshalIndent(backupManifest{Version: 1, Name: name, CreatedAt: time.Now().UTC(), Mounts: mounts, Container: inspect}, "", "  ")

@@ -1158,6 +1158,15 @@ async function fetchStreamOutput(id: string, from: number, signal: AbortSignal):
 export interface Migration {
   status: "running" | "done" | "failed";
   step: string;
+  stage?: number;
+  from_id?: string;
+  finished_at?: string;
+  stage_started_at?: string;
+  queued?: boolean;
+  worker?: string;
+  worker_seen_at?: string;
+  bytes?: number;
+  total_bytes?: number;
   error?: string;
   from: string;
   to: string;
@@ -1804,7 +1813,7 @@ export const api = {
   patchProject: (id: string, p: { source?: Partial<Source>; runtime?: Partial<Runtime> }) => request<Project>("PATCH", `/api/projects/${id}`, p),
   deleteProject: (id: string, removeContainer = false) =>
     request<void>("DELETE", `/api/projects/${id}${removeContainer ? "?remove_container=1" : ""}`),
-  migrateProject: (id: string, body: { device_id: string; with_data: boolean; stop_source: boolean; from_backup?: boolean }) =>
+  migrateProject: (id: string, body: { device_id: string; with_data: boolean; stop_source: boolean; from_backup?: boolean; port_changes?: Record<string, string> }) =>
     request<Migration>("POST", `/api/projects/${id}/migrate`, body),
   checkDedicated: (deviceId: string, body: DedicatedIP & { project_id?: string }) =>
     request<DedicatedCheck>("POST", `/api/devices/${deviceId}/dedicated/check`, body),

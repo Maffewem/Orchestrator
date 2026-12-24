@@ -57,10 +57,6 @@ func (a *Agent) hostInfo() api.HostInfo {
 		// A dedicated address needs the agent to speak on the device's own LAN.
 		h.Capabilities = append(h.Capabilities, api.CapDedicatedIP, api.CapDedicatedVLAN, api.CapDedicatedDHCPRaw, api.CapDedicatedRelease)
 	}
-	if runtime.GOOS == "linux" && !h.InContainer && !a.cfg.MonitorOnly {
-		h.Capabilities = append(h.Capabilities, api.CapDiskCrypt)
-		h.Encrypted = encryptedMounts(isMountpoint)
-	}
 	if a.cfg.HostRoot != "" {
 		h.Hostname = readTrim(a.hostPath("/etc/hostname"))
 	}

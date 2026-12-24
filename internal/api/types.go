@@ -43,26 +43,6 @@ type HostInfo struct {
 	Power *PowerSource `json:"power,omitempty"`
 	// Identify says whether Identify can flash an LED on this device, and why not when it cannot.
 	Identify *IdentifyInfo `json:"identify,omitempty"`
-	// Encrypted lists the encrypted disks Orchestrator set up on this device.
-	Encrypted []EncryptedMount `json:"encrypted,omitempty"`
-}
-
-// PathUnder reports whether path is dir or inside it.
-func PathUnder(p, dir string) bool {
-	p, dir = path.Clean(p), path.Clean(dir)
-	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
-}
-
-// EncryptedMount is one LUKS disk or partition managed by Orchestrator.
-type EncryptedMount struct {
-	UUID       string `json:"uuid"` // LUKS UUID
-	Mountpoint string `json:"mountpoint"`
-	Unlocked   bool   `json:"unlocked"`
-	// Off is set when an admin locked it: it stays locked until an admin unlocks it.
-	Off bool `json:"off,omitempty"`
-	// File is set for a volume kept in a container file on the system disk, of SizeGB.
-	File   bool `json:"file,omitempty"`
-	SizeGB int  `json:"size_gb,omitempty"`
 }
 
 // IdentifyInfo is the agent's own answer to "can you flash an LED?", from what it finds on the device.
@@ -174,7 +154,6 @@ const (
 	CapDedicatedIP      = "dedicated-ip"       // deploy with DeploySpec.Dedicated, and network.check
 	CapBladeInstall     = "blade-install"      // blade.install: install Uptime Lab's Compute Blade agent and bladectl
 	CapThermal          = "thermal"            // fan control and thermal protection (thermal.go)
-	CapDiskCrypt        = "disk-crypt"         // disk.encrypt and disk.unlock (LUKS), and HostInfo.Encrypted
 	CapDisks            = "disks"              // disk.list/format/partition/mount/unmount and share.mount/unmount
 	CapLimits           = "limits"             // container.update, and DeploySpec.MaxRetries / MemoryMB
 	CapProtections      = "protections"        // DeploySpec.Protections: own network, no-new-privileges and a process limit
@@ -586,14 +565,6 @@ const (
 	ActionDiskMount = "disk.mount"
 	// ActionDiskUnmount unmounts Args["mountpoint"] and drops its Orchestrator-written fstab entry.
 	ActionDiskUnmount = "disk.unmount"
-	// ActionDiskEncrypt erases Args["device"], sets up LUKS2 with Args["uuid"], formats it ext4 and
-	// mounts it at Args["mountpoint"]. With Args["size_gb"] and no device, the disk is a new
-	// container file on the system disk and nothing is erased.
-	// Args["disk_key"] and Args["disk_recovery"] are added by the
-	// server when the command is handed out; they are never stored with it.
-	ActionDiskEncrypt = "disk.encrypt"
-	// ActionDiskUnlock opens and mounts the encrypted disk Args["uuid"] with Args["disk_key"].
-	ActionDiskUnlock = "disk.unlock"
 	// ActionShareMount mounts an SMB or NFS share (Args: kind, source, mountpoint, options, username, password, persist).
 	ActionShareMount = "share.mount"
 

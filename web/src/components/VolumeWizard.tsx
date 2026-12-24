@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Database, FolderOpen, HardDrive, Lock, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Database, FolderOpen, HardDrive, Plus, Trash2 } from "lucide-react";
 import { Button, Field, Modal, inputClass } from "./ui";
 import { cx } from "../lib";
 import { useCan } from "./auth";
-import { api, type EncryptedMount } from "../api";
+import { api } from "../api";
 
 /** A parsed volume line: `source:/path[:ro]`. */
 export interface VolumeSpec {
@@ -37,23 +37,7 @@ const PRESETS = [
 ];
 
 /** Friendly step-by-step creation of one volume. Named volumes are the portable choice: they are what "Copy volumes and data" and backups move between devices. */
-/** The encrypted disk a volume line lives on, if any. */
-export function encryptedDisk(line: string, disks: EncryptedMount[] = []) {
-  const { source } = parseVolume(line);
-  return disks.find((e) => source === e.mountpoint || source.startsWith(`${e.mountpoint}/`));
-}
-
-/** The encrypted disks a worker's volumes live on where it runs now (src). */
-export function encryptedNeeds(volumes: string[] = [], src: EncryptedMount[] = []) {
-  return [...new Set(volumes.map((v) => encryptedDisk(v, src)?.mountpoint).filter((m): m is string => !!m))];
-}
-
-/** The ones dst has no unlocked encrypted disk for, so the worker can't move there. */
-export function missingEncrypted(needs: string[], dst: EncryptedMount[] = []) {
-  return needs.filter((mp) => !dst.some((e) => e.mountpoint === mp && e.unlocked));
-}
-
-export default function VolumeWizard({ workerName, image, existing, encrypted = [], onAdd, onClose }: { workerName: string; encrypted?: EncryptedMount[]; /** The ready-made image being deployed, when there is one. */ image?: string; existing: string[]; onAdd: (line: string) => void; onClose: () => void }) {
+export default function VolumeWizard({ workerName, image, existing, onAdd, onClose }: { workerName: string; /** The ready-made image being deployed, when there is one. */ image?: string; existing: string[]; onAdd: (line: string) => void; onClose: () => void }) {
   const isAdmin = useCan("admin");
   const [step, setStep] = useState(0);
   const [kind, setKind] = useState<"named" | "folder">("named");
@@ -155,17 +139,9 @@ export default function VolumeWizard({ workerName, image, existing, encrypted = 
               <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
             </Field>
           ) : (
-            <>
-            {encrypted.map((e) => (
-              <button key={e.uuid} type="button" onClick={() => setFolder(`${e.mountpoint}/${name}`)} className="flex w-full items-center gap-2 rounded-lg border border-neutral-200 p-3 text-left text-sm hover:bg-neutral-50">
-                <Lock className="size-4 shrink-0 text-ok" />
-                <span className="min-w-0">Use encrypted disk <span className="font-mono break-all">{e.mountpoint}</span></span>
-              </button>
-            ))}
             <Field label="Folder on the device" hint="Full path, for example /mnt/usb/photos. The device must already have it.">
               <input className={cx(inputClass, "font-mono")} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/mnt/usb/data" autoFocus />
             </Field>
-            </>
           )}
           {problem && <p className="text-sm text-bad">{problem}</p>}
         </div>
@@ -245,7 +221,7 @@ export default function VolumeWizard({ workerName, image, existing, encrypted = 
 }
 
 /** Compact list of the volumes already attached, with a button to open the wizard. */
-export function VolumeList({ lines, encrypted, onRemove, onAdd }: { lines: string[]; encrypted?: EncryptedMount[]; onRemove: (i: number) => void; onAdd: () => void }) {
+export function VolumeList({ lines, onRemove, onAdd }: { lines: string[]; onRemove: (i: number) => void; onAdd: () => void }) {
   return (
     <div className="space-y-2">
       {lines.length === 0 && <p className="text-sm text-neutral-500">No persistent volumes. Files written inside the container are lost when it is recreated.</p>}
@@ -257,10 +233,7 @@ export function VolumeList({ lines, encrypted, onRemove, onAdd }: { lines: strin
             {named ? <Database className="size-4 shrink-0 text-primary" /> : <FolderOpen className="size-4 shrink-0 text-neutral-500" />}
             <div className="min-w-0 flex-1">
               <p className="truncate font-mono text-xs">{v.source} <span className="text-neutral-400">→</span> {v.path}{v.readOnly ? " (read-only)" : ""}</p>
-              <p className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-neutral-500">
-                {encryptedDisk(l, encrypted) && <span className="inline-flex items-center gap-1 font-medium text-ok"><Lock className="size-3" />Encrypted</span>}
-                {named ? "Managed volume: can move with the worker" : encryptedDisk(l, encrypted) ? "Moves only to a matching encrypted disk" : "Device folder: stays on this device"}
-              </p>
+              <p className="text-[11px] text-neutral-500">{named ? "Managed volume: can move with the worker" : "Device folder: stays on this device"}</p>
             </div>
             <button type="button" aria-label={`Remove ${v.source}`} onClick={() => onRemove(i)} className="rounded p-1.5 text-neutral-500 hover:bg-neutral-100"><Trash2 className="size-4" /></button>
           </div>

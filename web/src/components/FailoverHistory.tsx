@@ -28,7 +28,7 @@ export default function FailoverHistory({ project, limit = 20 }: { project?: str
           <p className="text-xs text-neutral-500">
             {e.kind === "failback" ? "Fail back: " : "Failover: "}
             {e.reason}
-            {e.kind === "failover" && e.to_name ? (e.with_data ? "; restored the newest backup" : "; started without data") : ""}.
+            {e.kind === "failover" && e.to_name && e.status === "done" ? (e.with_data ? "; restored the newest backup" : "; started without data") : ""}.
           </p>
           {e.error && <p className="text-xs text-red-700">{e.error}</p>}
           {(e.warnings ?? []).map((w) => (

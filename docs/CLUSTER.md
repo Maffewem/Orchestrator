@@ -6,8 +6,11 @@ Automatic failover of workers between devices. Off by default.
 - **Per worker:** switch on *Fail over*, optionally limit the *Allowed devices*, *Move back automatically* and *Start with no data*.
 - **How it works:** every server tick, a worker whose device has been offline for the wait (and is not in maintenance) is moved with the migration engine to the least-loaded online, allowed device that can run it. The newest backup on the server is restored into the new container, so data written after that backup is lost. With no backup the worker is only moved if *Start with no data* is ticked. Stacks move without volume data.
 - **Safeguards:** nothing moves when every device is offline, during the wait after a server restart, or while a migration of that worker is running. A failed worker is retried at most every 10 minutes.
-- **When the old device returns:** the stale container there is stopped (or the worker is moved back with its live data if *Move back automatically* is on).
-- **Not included:** server high availability (see the failover design in PR #75), shared Cloudflare tunnel replicas, and live-test of any of this.
+- **When the old device returns:** its out-of-date copy is stopped at once (data kept). With *Move back automatically* on, a device that still holds data is not overwritten: the Cluster page asks which data to keep. Keeping the current data moves the worker back; keeping the original data starts that copy again and leaves the other one stopped. A device with no copy left is moved back without asking. Stacks move back without asking, as their volumes are never copied.
+- **Before anything is replaced:** a move that would restore over a copy already on the target backs that copy up first (*Copy made before a move*, the last three are kept). If that backup fails, the move stops. A running container of the same name is never overwritten.
+- **Lost contact is not always down:** if the worker still answers on its address, it is not started a second time. The server cannot check a dedicated address on its own host.
+- **GitHub unreachable:** a move deploys the last commit that deployed successfully. Stacks still need GitHub.
+- **Not included:** server high availability (see the failover design in PR #75), shared Cloudflare tunnel replicas. Tested with simulated devices (Docker in Docker), not on real hardware.
 
 ## Replicas
 

@@ -102,6 +102,7 @@ export default function BackupsPage() {
                   </span>
                   <span className="block font-mono text-xs text-neutral-500">{b.image}</span>
                   {b.source === "before-restore" && <span className="block text-xs text-neutral-500">Copy made before a restore</span>}
+                  {b.source === "before-move" && <span className="block text-xs text-neutral-500">Copy made before a move</span>}
                 </Td>
                 <Td>
                   <Link to={`/devices/${b.device_id}`} className="text-primary hover:underline">

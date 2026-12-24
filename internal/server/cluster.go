@@ -69,6 +69,9 @@ type failoverRecord struct {
 	At       time.Time `json:"at"`
 	WithData bool      `json:"with_data"`
 	Home     bool      `json:"home"` // true once the worker is back on its home device
+	// Choose is set when the home device is back and still holds its own data, so moving back
+	// waits for a person to say which data to keep.
+	Choose bool `json:"choose,omitempty"`
 }
 
 type clusterState struct {
@@ -135,6 +138,8 @@ func (s *Server) failoverCandidates(p *store.Project, pol ClusterPolicy, devices
 			continue
 		case slices.Contains(pol.Replicas, d.ID):
 			continue // it runs its own copy: moving there would restore over that copy's data
+		case runningCopy(d, p):
+			continue // something by that name is live there: never restore over it
 		case len(allowed) > 0 && !allowed[d.ID]:
 			continue
 		case p.Source.Type == store.SourceCompose && !hasCap(d, api.CapCompose):
@@ -236,6 +241,11 @@ func (s *Server) clusterSweep(ctx context.Context) {
 		}
 		pol := s.clusterPolicy(ctx, p.ID)
 		s.reconcileReplicas(ctx, p, pol, byID)
+		s.stopStaleCopies(ctx, p, pol, byID)
+		// While a move is under way the project's device is in between: leave it alone.
+		if v := s.migrationView(p.ID); v != nil && v.Status == migRunning {
+			continue
+		}
 		if !cfg.Enabled || !pol.Failover {
 			continue
 		}
@@ -246,7 +256,7 @@ func (s *Server) clusterSweep(ctx context.Context) {
 			continue
 		}
 		if rec != nil && !rec.Home && cur != nil && cur.ID == rec.FromID {
-			rec.Home = true
+			rec.Home, rec.Choose = true, false
 			s.saveFailoverRecord(ctx, p.ID, rec)
 		} else if rec != nil && !rec.Home {
 			s.handleHomeReturn(ctx, p, pol, rec, byID[rec.FromID], grace)
@@ -255,6 +265,17 @@ func (s *Server) clusterSweep(ctx context.Context) {
 }
 
 func (s *Server) tryFailover(ctx context.Context, p *store.Project, pol ClusterPolicy, src *store.Device, devices []*store.Device, projects []*store.Project) {
+	// A device that lost contact with the server may still be serving (its agent stopped, or
+	// only the link to the server broke). A second copy would split the data, so wait.
+	if u := copyURL(p, src, true); u != "" && answers(u) {
+		entry := failoverEntry{ProjectID: p.ID, Worker: p.Name, Kind: kindFailover, FromID: src.ID, FromName: src.Name, Status: histFailed,
+			Reason: src.Name + " lost contact with the server", Error: p.Name + " still answers at " + u + ", so it was not started a second time."}
+		if !s.lastHistoryIs(ctx, entry) {
+			s.event(ctx, src.ID, "warning", "cluster.failover", fmt.Sprintf("%s lost contact but %s", src.Name, entry.Error))
+		}
+		s.addHistory(ctx, entry)
+		return
+	}
 	cs := &s.cluster
 	cs.mu.Lock()
 	if last, ok := cs.tried[p.ID]; ok && time.Since(last) < failoverRetry {
@@ -280,7 +301,7 @@ func (s *Server) tryFailover(ctx context.Context, p *store.Project, pol ClusterP
 	hasBackup := false
 	if bs, err := s.store.ListBackups(ctx, src.ID); err == nil {
 		for _, b := range bs {
-			if b.ContainerName == serviceOf(p) && b.Status == store.BackupComplete {
+			if b.ContainerName == serviceOf(p) && b.Status == store.BackupComplete && !setAside(b) {
 				hasBackup = true
 				break
 			}
@@ -294,7 +315,29 @@ func (s *Server) tryFailover(ctx context.Context, p *store.Project, pol ClusterP
 		s.event(ctx, src.ID, "error", "cluster.failover", fmt.Sprintf("%s is offline and %s has no backup on the server, so it was not moved. Allow starting empty in its cluster settings, or back it up", src.Name, p.Name))
 		return
 	}
-	req := migrateRequest{DeviceID: dst.ID, FromBackup: withData}
+	// The record is kept only if the move succeeds. A worker that was already failed over keeps
+	// its original home, and the device it is leaving now holds a stale copy.
+	prior := s.failoverRecord(ctx, p.ID)
+	rec := &failoverRecord{FromID: src.ID, FromName: src.Name, ToID: dst.ID, ToName: dst.Name, At: time.Now().UTC(), WithData: withData}
+	chained := prior != nil && !prior.Home && prior.FromID != src.ID
+	if chained {
+		rec.FromID, rec.FromName = prior.FromID, prior.FromName
+	}
+	req := migrateRequest{DeviceID: dst.ID, FromBackup: withData, auto: true}
+	req.done = func(ok bool) {
+		if !ok {
+			s.saveFailoverRecord(ctx, p.ID, prior)
+			return
+		}
+		// Only failed attempts are throttled: the next outage is handled at once.
+		cs.mu.Lock()
+		delete(cs.tried, p.ID)
+		delete(cs.tried, "back:"+p.ID)
+		cs.mu.Unlock()
+		if chained {
+			s.addStaleCopy(ctx, p.ID, src.ID)
+		}
+	}
 	if !withData {
 		f := false
 		req.WithData = &f
@@ -306,12 +349,14 @@ func (s *Server) tryFailover(ctx context.Context, p *store.Project, pol ClusterP
 	}
 	s.event(ctx, dst.ID, level, "cluster.failover", msg)
 	id := s.addHistory(ctx, entry)
-	if _, _, err := s.startMigration(ctx, p, req); err != nil {
+	// Saved before the move starts, so a fast failure can't be overwritten afterwards.
+	s.saveFailoverRecord(ctx, p.ID, rec)
+	if _, _, err := s.startMigration(context.WithoutCancel(ctx), p, req); err != nil {
+		s.saveFailoverRecord(ctx, p.ID, prior)
 		s.failHistory(ctx, id, "Failed to start: "+err.Error())
 		s.event(ctx, dst.ID, "error", "cluster.failover", fmt.Sprintf("Failing %s over to %s failed to start: %s", p.Name, dst.Name, err))
 		return
 	}
-	s.saveFailoverRecord(ctx, p.ID, &failoverRecord{FromID: src.ID, FromName: src.Name, ToID: dst.ID, ToName: dst.Name, At: time.Now().UTC(), WithData: withData})
 }
 
 // handleHomeReturn deals with a worker that was failed over once its original device is back:
@@ -334,6 +379,27 @@ func (s *Server) handleHomeReturn(ctx context.Context, p *store.Project, pol Clu
 		return
 	}
 	name := serviceOf(p)
+	cur, _ := s.store.GetDevice(ctx, p.DeviceID)
+	stack := p.Source.Type == store.SourceCompose
+	// The home copy is out of date while the worker runs elsewhere, and its container restarts
+	// with the device. Stop it at once, keeping its data, but never while it is the only one up.
+	served := cur != nil && !cur.Offline && (stack || runningCopy(cur, p))
+	if served && p.DeviceID != home.ID && hasCap(home, api.CapPreview) {
+		if c := findByName(home, name); c != nil && c.State == "running" {
+			s.markStopped(ctx, home.ID, *c)
+			s.store.CreateCommand(ctx, home.ID, api.ActionStop, c.ID, nil)
+			s.event(ctx, home.ID, "info", "cluster.failover", fmt.Sprintf("%s is back. %s now runs on %s, so the old copy here was stopped. Its data is kept", home.Name, p.Name, rec.ToName))
+		}
+	}
+	// Moving back would replace data the home device still holds: a person chooses which to keep.
+	if pol.FailBack && !stack && p.DeviceID != home.ID && findByName(home, name) != nil {
+		if !rec.Choose {
+			rec.Choose = true
+			s.saveFailoverRecord(ctx, p.ID, rec)
+			s.event(ctx, home.ID, "warning", "cluster.failback", fmt.Sprintf("%s is back with its own data for %s. Choose which data to keep on the Cluster page", home.Name, p.Name))
+		}
+		return
+	}
 	if pol.FailBack {
 		delay := time.Duration(pol.FailBackSeconds) * time.Second
 		if pol.FailBackSeconds < minFailBackDelay {
@@ -359,7 +425,6 @@ func (s *Server) handleHomeReturn(ctx context.Context, p *store.Project, pol Clu
 		cs.mu.Lock()
 		cs.tried["back:"+p.ID] = time.Now()
 		cs.mu.Unlock()
-		cur, _ := s.store.GetDevice(ctx, p.DeviceID)
 		curName := rec.ToName
 		if cur != nil {
 			curName = cur.Name
@@ -369,7 +434,7 @@ func (s *Server) handleHomeReturn(ctx context.Context, p *store.Project, pol Clu
 			Reason: fmt.Sprintf("%s has been back online for %s", home.Name, time.Since(since).Round(time.Second)), WithData: true, Status: histRunning}
 		id := s.addHistory(ctx, entry)
 		s.event(ctx, home.ID, "info", "cluster.failback", fmt.Sprintf("%s is back: moving %s home from %s", home.Name, p.Name, curName))
-		if _, _, err := s.startMigration(ctx, p, migrateRequest{DeviceID: home.ID, StopSource: true, WithData: &t}); err != nil {
+		if _, _, err := s.startMigration(ctx, p, migrateRequest{DeviceID: home.ID, StopSource: true, WithData: &t, auto: true}); err != nil {
 			s.failHistory(ctx, id, "Failed to start: "+err.Error())
 			s.event(ctx, home.ID, "error", "cluster.failback", fmt.Sprintf("Moving %s back to %s failed to start: %s", p.Name, home.Name, err))
 		}
@@ -378,13 +443,8 @@ func (s *Server) handleHomeReturn(ctx context.Context, p *store.Project, pol Clu
 		return
 	}
 	// No fail-back: the worker stays where it is, so the copy left on the home device is stale.
-	if c := findByName(home, name); c != nil && hasCap(home, api.CapPreview) && p.DeviceID != home.ID {
-		if p.Source.Type == store.SourceCompose {
-			s.store.CreateCommand(ctx, home.ID, api.ActionStackStop, p.Name, nil)
-		} else if c.State == "running" {
-			s.markStopped(ctx, home.ID, *c)
-			s.store.CreateCommand(ctx, home.ID, api.ActionStop, c.ID, nil)
-		}
+	if c := findByName(home, name); c != nil && stack && hasCap(home, api.CapPreview) && p.DeviceID != home.ID {
+		s.store.CreateCommand(ctx, home.ID, api.ActionStackStop, p.Name, nil)
 		s.event(ctx, home.ID, "info", "cluster.failover", fmt.Sprintf("%s is back. %s now runs on %s, so the old copy here was stopped", home.Name, p.Name, rec.ToName))
 	}
 	rec.Home = true
@@ -499,6 +559,9 @@ func (s *Server) handleGetCluster(w http.ResponseWriter, r *http.Request) {
 		}
 		pol := s.clusterPolicy(ctx, p.ID)
 		cw := clusterWorker{ProjectID: p.ID, Name: p.Name, DeviceID: p.DeviceID, Device: names[p.DeviceID], Policy: pol, Failover: s.failoverRecord(ctx, p.ID)}
+		if f := cw.Failover; f != nil && !f.Home && p.DeviceID != f.ToID {
+			cw.Failover = nil // the move to that device never completed
+		}
 		cw.Replicas = s.replicaStates(ctx, p, pol)
 		cw.Targets = targets[p.ID]
 		if pol.Failover {

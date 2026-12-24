@@ -211,8 +211,21 @@ export default function ClusterPage() {
                           <p className="basis-full text-xs text-neutral-500">
                             Failed over from {w.last_failover.from_name} to {w.last_failover.to_name} {ago(w.last_failover.at)}
                             {w.last_failover.with_data ? " with the newest backup" : " without data"}
-                            ; waiting for the original device to return.
+                            {w.last_failover.choose ? `. ${w.last_failover.from_name} is back and both devices hold data.` : "; waiting for the original device to return."}
                           </p>
+                        )}
+                        {w.last_failover?.choose && !w.last_failover.home && (
+                          <div className="flex basis-full flex-wrap items-center gap-2 text-xs">
+                            <span className="font-medium">Which data should be kept?</span>
+                            {[
+                              { id: w.device_id, name: w.device, message: `${w.name} moves back to ${w.last_failover.from_name} with the data from ${w.device}. The data now on ${w.last_failover.from_name} is backed up first.` },
+                              { id: w.last_failover.from_id, name: w.last_failover.from_name, message: `${w.name} starts on ${w.last_failover.from_name} again with the data it has there. Changes made on ${w.device} are not copied across; they stay on ${w.device}, where the copy is stopped.` },
+                            ].map((o) => (
+                              <button key={o.id} type="button" className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-50" onClick={async () => {
+                                if (await confirmDialog({ title: `Keep the data from ${o.name}?`, message: o.message, confirmLabel: "Keep this data" })) await run(() => api.keepClusterData(w.project_id, o.id));
+                              }}>From {o.name}</button>
+                            ))}
+                          </div>
                         )}
                       </div>
                       <label className="flex items-center gap-2 text-sm">
@@ -234,9 +247,10 @@ export default function ClusterPage() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <label className="flex items-center gap-2"><input type="checkbox" checked={p.fail_back} onChange={(e) => setPolicy(w.project_id, p, { fail_back: e.target.checked })} /> Move back to {w.device || "the original device"} automatically once it has stayed online for</label>
+                          <label className="flex items-center gap-2"><input type="checkbox" checked={p.fail_back} onChange={(e) => setPolicy(w.project_id, p, { fail_back: e.target.checked })} /> Move back to {(w.last_failover && !w.last_failover.home && w.last_failover.from_name) || w.device || "the original device"} automatically once it has stayed online for</label>
                           <input type="number" min={60} max={86400} disabled={!p.fail_back} defaultValue={p.fail_back_seconds || 300} key={`${w.project_id}-${p.fail_back_seconds}`} onBlur={(e) => { const v = Number(e.target.value); if (v !== (p.fail_back_seconds || 300)) setPolicy(w.project_id, p, { fail_back_seconds: v }); }} className={inputClass + " w-24"} />
                           seconds
+                          <span className="basis-full text-xs text-neutral-500">If the original device still holds data, you are asked which to keep instead.</span>
                         </div>
                         <label className="flex items-center gap-2"><input type="checkbox" checked={p.start_empty} onChange={(e) => setPolicy(w.project_id, p, { start_empty: e.target.checked })} /> Start with no data if the server has no backup of it (only for workers that keep nothing worth saving)</label>
                       </div>

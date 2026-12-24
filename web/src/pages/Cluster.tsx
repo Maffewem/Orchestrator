@@ -38,8 +38,7 @@ const inMaintenance = (
 export default function ClusterPage() {
   useCrumbs([{ label: "Cluster" }]);
   const { data, error, reload } = usePoll(api.cluster, 5000);
-  // Monitor-only devices never run workers, so they aren't offered anywhere here.
-  const devices = (usePoll(api.devices, 10000).data ?? []).filter((d) => !d.host.monitor_only);
+  const devices = usePoll(api.devices, 10000).data ?? [];
   const [err, setErr] = useState("");
   const [grace, setGrace] = useState(120);
   useEffect(() => {
@@ -194,7 +193,7 @@ export default function ClusterPage() {
                           );
                         })}
                         {(() => {
-                          const free = devices.filter((d) => d.id !== w.device_id && !(p.replicas ?? []).includes(d.id));
+                          const free = devices.filter((d) => !d.host.monitor_only && d.id !== w.device_id && !(p.replicas ?? []).includes(d.id));
                           if (free.length === 0) return null;
                           return (
                             <PopMenu title="Add a copy on another device" align="left" width={176} triggerClassName="inline-flex cursor-pointer items-center rounded-full border border-dashed border-neutral-300 px-2.5 py-0.5 text-neutral-600 hover:bg-neutral-50" trigger="+">
@@ -226,7 +225,7 @@ export default function ClusterPage() {
                         <div>
                           <p className="mb-1 font-medium">Allowed devices <span className="font-normal text-neutral-500">(none ticked means any online device)</span></p>
                           <div className="flex flex-wrap gap-x-5 gap-y-1">
-                            {devices.filter((d) => d.id !== w.device_id && !(p.replicas ?? []).includes(d.id)).map((d) => (
+                            {devices.filter((d) => (!d.host.monitor_only || (p.allowed ?? []).includes(d.id)) && d.id !== w.device_id && !(p.replicas ?? []).includes(d.id)).map((d) => (
                               <label key={d.id} className="flex items-center gap-1.5">
                                 <input type="checkbox" checked={(p.allowed ?? []).includes(d.id)} onChange={(e) => setPolicy(w.project_id, p, { allowed: e.target.checked ? [...(p.allowed ?? []), d.id] : (p.allowed ?? []).filter((x) => x !== d.id) })} />
                                 {d.name}

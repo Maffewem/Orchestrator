@@ -413,7 +413,7 @@ type clusterWorker struct {
 	Replicas  []replicaState  `json:"replicas,omitempty"`
 	// Main describes the main copy the way Replicas describe the others. Stacks have no single container.
 	Main *replicaState `json:"main,omitempty"`
-	URL       string          `json:"url,omitempty"`
+	URL  string        `json:"url,omitempty"`
 	// Targets are the devices a failover could move it to, and whether it fits on each.
 	Targets []targetFit `json:"targets,omitempty"`
 	// Need is the estimated footprint used for that check.
@@ -556,8 +556,13 @@ func (s *Server) handleSetClusterPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	for i, id := range pol.Allowed {
 		pol.Allowed[i] = strings.TrimSpace(id)
-		if _, err := s.store.GetDevice(r.Context(), pol.Allowed[i]); err != nil {
+		d, err := s.store.GetDevice(r.Context(), pol.Allowed[i])
+		if err != nil {
 			writeError(w, http.StatusBadRequest, "an allowed device no longer exists")
+			return
+		}
+		if d.Host.MonitorOnly && !slices.Contains(s.clusterPolicy(r.Context(), p.ID).Allowed, d.ID) {
+			writeError(w, http.StatusConflict, errMonitorOnly(d).Error())
 			return
 		}
 	}
@@ -594,8 +599,13 @@ func (s *Server) handleSetClusterPolicy(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		seen[id] = true
-		if _, err := s.store.GetDevice(r.Context(), id); err != nil {
+		d, err := s.store.GetDevice(r.Context(), id)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, "a replica device no longer exists")
+			return
+		}
+		if d.Host.MonitorOnly && !slices.Contains(s.clusterPolicy(r.Context(), p.ID).Replicas, id) {
+			writeError(w, http.StatusConflict, errMonitorOnly(d).Error())
 			return
 		}
 	}

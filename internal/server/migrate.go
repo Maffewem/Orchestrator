@@ -195,6 +195,9 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if err != nil {
 		return none, http.StatusBadRequest, errors.New("choose a device to move to")
 	}
+	if dst.Host.MonitorOnly {
+		return none, http.StatusConflict, errMonitorOnly(dst)
+	}
 	if dst.Maintenance {
 		return none, http.StatusConflict, errMaintenance(dst)
 	}

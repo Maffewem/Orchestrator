@@ -1,4 +1,5 @@
 import { encryptedNeeds, missingEncrypted } from "../components/VolumeWizard";
+import { MoveProgress } from "../components/Maintenance";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useCan } from "../components/auth";
 import { Shell } from "../components/Streams";
@@ -963,6 +964,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
         >
           Move project
         </Button>
+        {m && <MoveProgress s={m} />}
         {m && (
           <div className="rounded-md bg-slate-50 p-3 font-mono text-xs dark:bg-slate-900">
             <div className="mb-1 font-sans text-sm">

@@ -361,6 +361,9 @@ func (s *Server) handleUploadBackup(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAgentDownloadBackup(w http.ResponseWriter, r *http.Request) {
 	if b, ok := s.agentBackup(w, r); ok {
+		if n := s.mig.counter(b.ID, deviceFrom(r).ID); n != nil {
+			w = countingWriter{w, n}
+		}
 		s.serveBackup(w, r, b)
 	}
 }

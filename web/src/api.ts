@@ -1158,6 +1158,15 @@ async function fetchStreamOutput(id: string, from: number, signal: AbortSignal):
 export interface Migration {
   status: "running" | "done" | "failed";
   step: string;
+  stage?: number;
+  from_id?: string;
+  finished_at?: string;
+  stage_started_at?: string;
+  queued?: boolean;
+  worker?: string;
+  worker_seen_at?: string;
+  bytes?: number;
+  total_bytes?: number;
   error?: string;
   from: string;
   to: string;

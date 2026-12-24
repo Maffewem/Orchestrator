@@ -789,14 +789,38 @@ func (s *Store) RecentlyCancelled(ctx context.Context, deviceID string, since ti
 	return ids, rows.Err()
 }
 
+// TouchDispatched restarts the clock on a device's waiting commands. An agent runs one command
+// at a time, so each result means the queue behind it has only now moved up.
+func (s *Store) TouchDispatched(ctx context.Context, deviceID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE commands SET updated_at = ? WHERE device_id = ? AND status = ?`,
+		time.Now().Unix(), deviceID, api.CommandDispatched)
+	return err
+}
+
+// CommandsAhead counts the unfinished commands a device will run before this one.
+func (s *Store) CommandsAhead(ctx context.Context, id string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM commands a JOIN commands c ON c.id = ? AND a.device_id = c.device_id
+		 WHERE a.rowid < c.rowid AND a.status IN (?, ?) AND c.status IN (?, ?)`,
+		id, api.CommandPending, api.CommandDispatched, api.CommandPending, api.CommandDispatched).Scan(&n)
+	return n, err
+}
+
+// dataCommandExtra is the extra time backups and restores get over other commands: the agent
+// itself allows them six hours, for large volumes on small machines.
+const dataCommandExtra = 6 * time.Hour
+
 // ExpireCommands fails commands that were never picked up (pending before pendingCutoff) or
 // never answered (dispatched before dispatchedCutoff), along with any deployment they drive.
 func (s *Store) ExpireCommands(ctx context.Context, pendingCutoff, dispatchedCutoff time.Time) (int64, error) {
 	now := time.Now().Unix()
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE commands SET status = ?, error = 'timed out waiting for agent', updated_at = ?
-		 WHERE (status = ? AND updated_at < ?) OR (status = ? AND updated_at < ?)`,
-		api.CommandFailed, now, api.CommandPending, pendingCutoff.Unix(), api.CommandDispatched, dispatchedCutoff.Unix())
+		 WHERE (status = ? AND updated_at < ?)
+		    OR (status = ? AND updated_at < CASE WHEN action IN (?, ?) THEN ? ELSE ? END)`,
+		api.CommandFailed, now, api.CommandPending, pendingCutoff.Unix(), api.CommandDispatched,
+		api.ActionBackup, api.ActionRestore, dispatchedCutoff.Add(-dataCommandExtra).Unix(), dispatchedCutoff.Unix())
 	if err != nil {
 		return 0, err
 	}

@@ -322,3 +322,26 @@ func TestRequireHTTPSAgents(t *testing.T) {
 		t.Fatalf("plain HTTP agent: %d", code)
 	}
 }
+
+// A job behind a long one must not be expired for the time it spent in line.
+func TestQueuedCommandsKeepTheirTimeLimit(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("pi")
+	ctx := context.Background()
+	st := h.srv.store
+	first, _ := st.CreateCommand(ctx, reg.DeviceID, api.ActionRestore, "a", nil)
+	second, _ := st.CreateCommand(ctx, reg.DeviceID, api.ActionRestart, "b", nil)
+	if n, err := st.CommandsAhead(ctx, second.ID); err != nil || n != 1 {
+		t.Fatalf("ahead: %d %v", n, err)
+	}
+	if _, err := st.DispatchCommands(ctx, reg.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	// Past the ordinary limit but inside the one for data: only the restart expires.
+	if n, err := st.ExpireCommands(ctx, time.Now(), time.Now().Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("expired %d %v", n, err)
+	}
+	if c, _ := st.GetCommand(ctx, first.ID); c.Status != api.CommandDispatched {
+		t.Fatalf("restore: %s", c.Status)
+	}
+}

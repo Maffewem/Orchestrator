@@ -1,3 +1,4 @@
+import { clashes, MoveProgress, neededChanges, PortFix } from "../components/Maintenance";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useCan } from "../components/auth";
 import { Shell } from "../components/Streams";
@@ -836,6 +837,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
   const isAdmin = useCan("admin");
   const [error, setError] = useState<string | null>(null);
   const [m, setM] = useState<Migration | null>(null);
+  const [changes, setChanges] = useState<Record<string, string>>({});
   const running = m?.status === "running";
 
   useEffect(() => {
@@ -862,6 +864,9 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
   const sourceDown = source?.status === "offline";
   // The current device stays in the list, labelled and disabled, so it is clear where the project runs now.
   const choices = (devices.data ?? []).filter((d) => d.id === p.device_id || !d.maintenance);
+  const dst = devices.data?.find((d) => d.id === target);
+  const portClashes = dst ? clashes(p, dst) : [];
+  const blocked = !!dst && clashes(p, dst, changes).length > 0;
   return (
     <Card>
       <CardHeader
@@ -929,8 +934,15 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
           />
           Stop the old container afterwards
         </div>
+        {dst &&
+          portClashes.map((c) => {
+            const port = c.key.split("/")[0];
+            return (
+              <PortFix key={c.key} p={p} t={dst} clash={c} value={changes[port]} resolved={!clashes(p, dst, changes).some((x) => x.key === c.key)} others={choices.filter((d) => d.id !== p.device_id)} onChange={(v) => setChanges({ ...changes, [port]: v })} />
+            );
+          })}
         <Button
-          disabled={!target || running}
+          disabled={!target || running || blocked}
           icon={
             running ? (
               <Loader2 className="size-4 animate-spin" />
@@ -947,6 +959,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
                   with_data: withData,
                   stop_source: stopSource,
                   from_backup: sourceDown && fromBackup,
+                  port_changes: dst ? neededChanges(p, dst, changes) : undefined,
                 }),
               );
             } catch (e) {
@@ -956,6 +969,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
         >
           Move project
         </Button>
+        {m && <MoveProgress s={m} />}
         {m && (
           <div className="rounded-md bg-slate-50 p-3 font-mono text-xs dark:bg-slate-900">
             <div className="mb-1 font-sans text-sm">

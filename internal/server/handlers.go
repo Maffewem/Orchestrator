@@ -341,6 +341,9 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &res) {
 		return
 	}
+	if err := s.store.TouchDispatched(r.Context(), d.ID); err != nil {
+		s.log.Error("touch commands", "err", err)
+	}
 	c, err := s.store.CompleteCommand(r.Context(), d.ID, r.PathValue("id"), res)
 	if errors.Is(err, store.ErrCancelled) {
 		w.WriteHeader(http.StatusNoContent) // the user already gave up on it

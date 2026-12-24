@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -214,7 +215,7 @@ func TestMigrationMovesTunnelRoutes(t *testing.T) {
 		{Hostname: "tab.example.com", Service: "http://localhost:8080", Project: p.ID}}})
 	h.srv.saveTunnelConfig(ctx, db.ID, &tunnelConfig{Token: tok("t2")})
 
-	lines := h.srv.moveTunnelRoutes(ctx, p, da.ID, db)
+	lines := h.srv.moveTunnelRoutes(ctx, p, da.ID, db, nil)
 	if len(lines) == 0 {
 		t.Fatal("expected a log line")
 	}
@@ -320,5 +321,68 @@ func TestRequireHTTPSAgents(t *testing.T) {
 	}
 	if code := h.do("POST", "/api/agent/heartbeat", reg.AgentToken, api.HeartbeatRequest{}, nil); code != http.StatusUpgradeRequired {
 		t.Fatalf("plain HTTP agent: %d", code)
+	}
+}
+
+// A job behind a long one must not be expired for the time it spent in line.
+func TestQueuedCommandsKeepTheirTimeLimit(t *testing.T) {
+	h := newHarness(t)
+	reg := h.register("pi")
+	ctx := context.Background()
+	st := h.srv.store
+	first, _ := st.CreateCommand(ctx, reg.DeviceID, api.ActionRestore, "a", nil)
+	second, _ := st.CreateCommand(ctx, reg.DeviceID, api.ActionRestart, "b", nil)
+	if n, err := st.CommandsAhead(ctx, second.ID); err != nil || n != 1 {
+		t.Fatalf("ahead: %d %v", n, err)
+	}
+	if _, err := st.DispatchCommands(ctx, reg.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	// Past the ordinary limit but inside the one for data: only the restart expires.
+	if n, err := st.ExpireCommands(ctx, time.Now(), time.Now().Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("expired %d %v", n, err)
+	}
+	if c, _ := st.GetCommand(ctx, first.ID); c.Status != api.CommandDispatched {
+		t.Fatalf("restore: %s", c.Status)
+	}
+}
+
+func TestPortChanges(t *testing.T) {
+	got, err := changedPorts([]string{"8080:80", "127.0.0.1:53:53/udp", "90"}, map[string]string{"8080": "8081", "53": "5353"})
+	if err != nil || strings.Join(got, " ") != "8081:80 127.0.0.1:5353:53/udp 90" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := changedPorts(nil, map[string]string{"8080": "0"}); err == nil {
+		t.Fatal("port 0 accepted")
+	}
+	before := store.Runtime{Ports: []string{"8080:80"}, WebPort: "8080", PortNames: map[string]string{"8080": "Web"}}
+	rt := before
+	applyPortChanges(&rt, map[string]string{"8080": "8081"})
+	if rt.WebPort != "8081" || rt.PortNames["8081"] != "Web" || before.Ports[0] != "8080:80" || before.PortNames["8080"] != "Web" {
+		t.Fatalf("after %+v before %+v", rt, before)
+	}
+}
+
+// A taken port is refused before anything is backed up, and accepted once the port is changed.
+func TestMigrateRefusesTakenPort(t *testing.T) {
+	h := newHarness(t)
+	src, dst := h.register("a"), h.register("b")
+	ctx := context.Background()
+	p := &store.Project{Name: "watch", DeviceID: src.DeviceID, Source: store.Source{Type: store.SourceImage, Image: "nginx"}, Runtime: store.Runtime{Ports: []string{"8080:80"}}}
+	if err := h.srv.store.CreateProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	hb := api.HeartbeatRequest{Containers: []api.Container{{ID: "o", Name: "orchestrator", State: "running", Ports: []api.Port{{PublicPort: 8080, PrivatePort: 8080, Type: "tcp"}}}}}
+	if code := h.do("POST", "/api/agent/heartbeat", dst.AgentToken, hb, nil); code != http.StatusOK {
+		t.Fatalf("heartbeat: %d", code)
+	}
+	body := map[string]any{"device_id": dst.DeviceID, "with_data": false}
+	path := "/api/projects/" + p.ID + "/migrate"
+	if code := h.do("POST", path, adminToken, body, nil); code != http.StatusConflict {
+		t.Fatalf("taken port: %d", code)
+	}
+	body["port_changes"] = map[string]string{"8080": "8081"}
+	if code := h.do("POST", path, adminToken, body, nil); code != http.StatusAccepted {
+		t.Fatalf("changed port: %d", code)
 	}
 }

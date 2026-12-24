@@ -18,7 +18,7 @@ export function moment(iso: string, now = new Date()): string {
 }
 
 const lower = (s: string) => s.replace(/^(Today|Yesterday)/, (m) => m.toLowerCase());
-const kind = (b: Backup) => (b.source === "scheduled" ? "Automatic" : b.source === "before-restore" ? "Copy made before a restore" : "Made by hand");
+const kind = (b: Backup) => (b.source === "scheduled" ? "Automatic" : b.source === "before-restore" ? "Copy made before a restore" : b.source === "before-move" ? "Copy made before a move" : "Made by hand");
 
 /** Restores a worker's data: choose a time, see what changes, and keep a copy of the current data first. */
 export default function RestoreDialog({ backups, initial, onClose, onStarted }: { /** Finished backups of one worker, newest first. */ backups: Backup[]; /** Selected at first. */ initial?: string; onClose: () => void; onStarted: () => void }) {

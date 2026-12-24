@@ -101,6 +101,7 @@ type Server struct {
 	links            sync.Map      // device id -> whether its last heartbeat used HTTPS
 	migratePoll      time.Duration // test hook; 2s when zero
 	cluster          clusterState
+	keep             sync.Mutex    // one data choice at a time
 	moveTick         time.Duration // test hook: how often a server move polls; 2s when zero
 	moveFrozen       atomic.Bool   // a server move is under way: dashboard changes are paused
 	standbyTo        atomic.Pointer[string]
@@ -425,6 +426,7 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/cluster/history", s.handleClusterHistory)
 	admin("PUT /api/projects/{id}/cluster", s.handleSetClusterPolicy)
 	admin("POST /api/projects/{id}/cluster/replicas/{device}/retry", s.handleRetryReplica)
+	admin("POST /api/projects/{id}/cluster/keep", s.handleKeepData)
 	admin("GET /api/projects/{id}/deployments", s.handleListDeployments)
 	admin("GET /api/deployments", s.handleListDeployments)
 	admin("GET /api/deployments/{id}", s.handleGetDeployment)

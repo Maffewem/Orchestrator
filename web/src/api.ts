@@ -1169,7 +1169,8 @@ export interface Backup {
   container_name: string;
   image: string;
   /** "before-restore" is the copy taken so that a restore can be undone. */
-  source: "manual" | "scheduled" | "before-restore";
+  /** "before-move" is the copy of data that a move replaced. */
+  source: "manual" | "scheduled" | "before-restore" | "before-move";
   status: "pending" | "complete" | "failed";
   size: number;
   error?: string;
@@ -1576,7 +1577,7 @@ export interface ClusterView {
     url?: string;
     targets?: TargetFit[];
     need?: { cores?: number; mem?: number; disk?: number };
-    last_failover?: { from_name: string; to_name: string; at: string; with_data: boolean; home: boolean };
+    last_failover?: { from_id: string; from_name: string; to_name: string; at: string; with_data: boolean; home: boolean; choose?: boolean };
   }[];
 }
 
@@ -1647,6 +1648,7 @@ export const api = {
   setClusterPolicy: (id: string, p: ClusterPolicy, o?: { confirm?: boolean; on_remove?: "keep" | "stop" | "remove"; delete_volumes?: boolean }) =>
     request<ClusterPolicy>("PUT", `/api/projects/${id}/cluster${o?.confirm ? "?confirm=1" : ""}`, { ...p, on_remove: o?.on_remove, delete_volumes: o?.delete_volumes }),
   retryReplica: (id: string, deviceId: string) => request<unknown>("POST", `/api/projects/${id}/cluster/replicas/${deviceId}/retry`),
+  keepClusterData: (id: string, deviceId: string) => request<unknown>("POST", `/api/projects/${id}/cluster/keep`, { device_id: deviceId }),
   serverMove: () => request<MoveView>("GET", "/api/server-move"),
   startServerMove: (b: { device_id: string; port: number; address: string; old_url: string }) => request<MoveView>("POST", "/api/server-move", b),
   switchServerMove: () => request<MoveView>("POST", "/api/server-move/switch"),

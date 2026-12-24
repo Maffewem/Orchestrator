@@ -152,6 +152,9 @@ type migrateRequest struct {
 	FromBackup bool `json:"from_backup"`
 	// PortChanges publishes the worker on other host ports on the new device, keyed by the old port.
 	PortChanges map[string]string `json:"port_changes,omitempty"`
+
+	auto bool          // started by the cluster rather than a person
+	done func(ok bool) // called once the move has ended
 }
 
 func (s *Server) handleMigrateProject(w http.ResponseWriter, r *http.Request) {
@@ -207,13 +210,16 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if slices.Contains(s.clusterPolicy(ctx, p.ID).Replicas, dst.ID) {
 		return none, http.StatusConflict, errors.New(dst.Name + " already runs a copy of " + p.Name + ", which a move would overwrite. Remove that copy on the Cluster page first, or choose another device")
 	}
+	if withData && src != nil && runningCopy(dst, p) {
+		return none, http.StatusConflict, errors.New(dst.Name + " already has a running container called " + serviceOf(p) + ", which the move would overwrite. Stop it first, or choose another device")
+	}
 	var useBackup *store.Backup
 	if withData && src != nil {
 		switch {
 		case src.Offline && req.FromBackup:
 			bs, _ := s.store.ListBackups(ctx, src.ID)
 			for _, b := range bs { // newest first
-				if b.ContainerName == serviceOf(p) && b.Status == store.BackupComplete {
+				if b.ContainerName == serviceOf(p) && b.Status == store.BackupComplete && !setAside(b) {
 					useBackup = b
 					break
 				}
@@ -280,7 +286,27 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	s.mig.mu.Unlock()
 
 	s.event(ctx, dst.ID, "warning", "project.migrate", fmt.Sprintf("Moving %s from %s to %s", p.Name, from, dst.Name))
-	go s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup, req.PortChanges)
+	// A move a person makes replaces whatever a failover had in mind for the worker.
+	done := req.done
+	if !req.auto {
+		if rec := s.failoverRecord(ctx, p.ID); rec != nil && !rec.Home && rec.FromID != dst.ID {
+			id, bg := p.ID, context.WithoutCancel(ctx)
+			done = func(ok bool) {
+				if ok {
+					s.addStaleCopy(bg, id, rec.FromID)
+					rec.Home, rec.Choose = true, false
+					s.saveFailoverRecord(bg, id, rec)
+				}
+			}
+		}
+	}
+	go func() {
+		s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup, req.PortChanges)
+		if done != nil {
+			v := s.migrationView(p.ID)
+			done(v != nil && v.Status == migDone)
+		}
+	}()
 	return first, http.StatusAccepted, nil
 }
 
@@ -502,6 +528,19 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 		}()
 	}
 
+	// Keep what the destination already holds before the restore replaces it.
+	if backup != nil {
+		if d, err := s.store.GetDevice(ctx, dst.ID); err == nil {
+			if c := findByName(d, name); c != nil {
+				m.step(p.ID, "Backing up the data already on "+d.Name+" first")
+				if err := s.safetyBackup(ctx, p.ID, d, c); err != nil {
+					fail(fmt.Errorf("backing up the data already on %s: %w. Nothing was replaced", d.Name, err))
+					return
+				}
+			}
+		}
+	}
+
 	// A dedicated address can't be held twice on one network: the old copy stops first and
 	// comes back if the move fails.
 	restartSource := func() {}
@@ -556,7 +595,7 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	var commit *store.Commit
 	if p.Source.FromRepo() {
 		var err error
-		if commit, err = s.latestCommit(ctx, p.Source.Repo, p.Source.Branch); err != nil {
+		if commit, err = s.commitForMove(ctx, p); err != nil {
 			revert()
 			fail(err)
 			return
@@ -656,6 +695,54 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 		v.Log = append(v.Log, time.Now().UTC().Format("15:04:05")+" Done")
 	})
 	s.event(ctx, dst.ID, "info", "project.migrate", fmt.Sprintf("%s moved to %s", p.Name, dst.Name))
+}
+
+// sourceBeforeMove tags the backup taken of data that a move is about to replace.
+const (
+	sourceBeforeMove = "before-move"
+	keepBeforeMove   = 3
+)
+
+// setAside reports whether a backup only preserves replaced data, so it is never the "newest
+// backup" a failover or move brings a worker up from.
+func setAside(b *store.Backup) bool { return b.Source == sourceSafety || b.Source == sourceBeforeMove }
+
+func (s *Server) safetyBackup(ctx context.Context, project string, d *store.Device, c *api.Container) error {
+	b, err := s.createBackup(ctx, d, c, sourceBeforeMove)
+	if err != nil {
+		return err
+	}
+	s.mig.job(project, b.CommandID, d.ID)
+	err = s.waitFor(ctx, migJobTimeout, func() (bool, error) {
+		cur, err := s.store.GetBackup(ctx, b.ID)
+		if err != nil {
+			return false, err
+		}
+		if cur.Status == store.BackupFailed {
+			return false, fmt.Errorf("backup failed: %s", cur.Error)
+		}
+		if cur.Status == store.BackupComplete {
+			return true, nil
+		}
+		return false, s.commandFailure(ctx, b.CommandID)
+	})
+	if err != nil {
+		return err
+	}
+	bs, _ := s.store.ListBackups(ctx, d.ID)
+	n := 0
+	for _, old := range bs { // newest first
+		if old.ContainerName == c.Name && old.Source == sourceBeforeMove && old.Status == store.BackupComplete {
+			if n++; n > keepBeforeMove {
+				if err := s.store.DeleteBackup(ctx, old.ID); err != nil {
+					s.log.Error("prune backup", "err", err)
+				} else {
+					s.removeBackupFiles(old.ID)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // commandFailure reports the error of a command that failed or was cancelled.

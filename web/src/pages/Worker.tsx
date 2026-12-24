@@ -363,7 +363,7 @@ function Backups({ w, canBackup, deviceLoaded }: { w: FleetContainer; canBackup:
             {pagedBackups.items.map((b) => (
               <tr key={b.id} className="hover:bg-neutral-50">
                 <Td className="whitespace-nowrap">{ago(b.created_at)}</Td>
-                <Td><Badge>{b.source === "scheduled" ? "Scheduled" : b.source === "before-restore" ? "Before a restore" : "Manual"}</Badge></Td>
+                <Td><Badge>{b.source === "scheduled" ? "Scheduled" : b.source === "before-restore" ? "Before a restore" : b.source === "before-move" ? "Before a move" : "Manual"}</Badge></Td>
                 <Td>
                   <Badge tone={{ pending: "info", complete: "ok", failed: "bad" }[b.status] as "info" | "ok" | "bad"}>{b.status === "pending" ? "In progress" : b.status === "complete" ? "Complete" : "Failed"}</Badge>
                   {b.error && <span className="mt-1 block max-w-64 text-xs text-bad">{b.error}</span>}

@@ -232,9 +232,6 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 	if p.Source.Type == store.SourceGitHub && !hasCap(dst, api.CapPreview) {
 		return none, http.StatusConflict, errAgentTooOld(dst, "migration")
 	}
-	if err := encryptedProblem(p, src, dst); err != nil {
-		return none, http.StatusConflict, err
-	}
 	if err := dedicatedMoveProblem(p, dst); err != nil {
 		return none, http.StatusConflict, err
 	}

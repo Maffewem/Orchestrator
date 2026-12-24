@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { api, type Device, type Migration, type Project } from "../api";
 import { bytes, usePoll } from "../lib";
 import { freePort, hostPortKeys, recommend, type Need, type Room } from "../recommend";
-import { encryptedNeeds, missingEncrypted } from "./VolumeWizard";
 import { Badge, Button, ErrorNote, Field, inputClass, Modal } from "./ui";
 
 const hourOptions: [number, string][] = [
@@ -333,12 +332,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canTake = (project: string, device: string) => {
-    const p = mine.find((x) => x.id === project);
-    const t = targets.find((x) => x.id === device);
-    return !!p && !!t && missingEncrypted(encryptedNeeds(p.runtime.volumes, d.host.encrypted), t.host.encrypted).length === 0;
-  };
-  const best = recommend(needs ?? [], targets.map(roomOf), d.host.arch, canTake);
+  const best = recommend(needs ?? [], targets.map(roomOf), d.host.arch);
   const dest = (p: Project) => picked[p.id] ?? best[p.id] ?? "";
   const loaded = !!projects.data && !!devices.data && (mine.length === 0 || needs !== null);
   const canMove = mine.length > 0 && targets.length > 0;
@@ -459,7 +453,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
                         </span>
                         <select className={`${inputClass} w-full`} value={dest(p)} onChange={(e) => setPicked({ ...picked, [p.id]: e.target.value })} aria-label={`Move ${p.name} to`}>
                           <option value="">Stay on {d.name}</option>
-                          {targets.filter((t) => canTake(p.id, t.id)).map((t) => (
+                          {targets.map((t) => (
                             <option key={t.id} value={t.id}>
                               {t.name}
                               {best[p.id] === t.id ? " (recommended)" : ""}
@@ -481,7 +475,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
                                   value={changes[p.id]?.[port]}
                                   resolved={!clashesFor(p).some((x) => x.key === c.key)}
                                   onChange={(next) => setChanges({ ...changes, [p.id]: { ...changes[p.id], [port]: next } })}
-                                  others={targets.filter((o) => canTake(p.id, o.id))}
+                                  others={targets}
                                 />
                               </div>
                             );

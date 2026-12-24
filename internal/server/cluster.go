@@ -142,21 +142,10 @@ func (s *Server) failoverCandidates(p *store.Project, pol ClusterPolicy, devices
 			continue
 		case len(portConflictsOn(p, d)) > 0:
 			continue // its published ports are taken on that device
-		case encryptedProblem(p, deviceByID(devices, p.DeviceID), d) != nil:
-			continue // its encrypted data would land on an unencrypted disk
 		}
 		out = append(out, d)
 	}
 	return out
-}
-
-func deviceByID(devices []*store.Device, id string) *store.Device {
-	for _, d := range devices {
-		if d.ID == id {
-			return d
-		}
-	}
-	return nil
 }
 
 // pickFailoverTarget chooses the device a worker should move to: among the candidates, one with
@@ -280,9 +269,6 @@ func (s *Server) tryFailover(ctx context.Context, p *store.Project, pol ClusterP
 	dst, warn := s.pickFailoverTarget(ctx, p, pol, src, devices, projects)
 	if dst == nil {
 		entry.Error = "No other online device can take it over."
-		if mps := encryptedNeeds(p, src); len(mps) > 0 {
-			entry.Error += " It needs an unlocked encrypted disk at " + strings.Join(mps, ", ") + "."
-		}
 		s.addHistory(ctx, entry)
 		s.event(ctx, src.ID, "error", "cluster.failover", fmt.Sprintf("%s is offline but no other online device can take %s over", src.Name, p.Name))
 		return
@@ -676,11 +662,6 @@ func (s *Server) deployReplica(ctx context.Context, p *store.Project, deviceID s
 	d, err := s.store.GetDevice(ctx, deviceID)
 	if err != nil || d.Offline || d.Maintenance {
 		return nil
-	}
-	if main, err := s.store.GetDevice(ctx, p.DeviceID); err == nil {
-		if err := encryptedProblem(p, main, d); err != nil {
-			return nil // replicas of encrypted data only go where the same disk path is encrypted
-		}
 	}
 	cp := *p
 	cp.DeviceID = deviceID

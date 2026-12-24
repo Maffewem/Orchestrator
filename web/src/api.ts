@@ -9,18 +9,7 @@ export interface DockerInfo {
   error?: string;
 }
 
-export interface EncryptedMount {
-  uuid: string;
-  mountpoint: string;
-  unlocked: boolean;
-  /** Locked by an admin: it stays locked until unlocked again. */
-  off?: boolean;
-  /** A container file on the system disk, of size_gb. */
-  file?: boolean;
-  size_gb?: number;
-}
 export interface HostInfo {
-  encrypted?: EncryptedMount[];
   hostname: string;
   os: string;
   platform: string;
@@ -1779,8 +1768,8 @@ export const api = {
   command: (deviceId: string, action: string, target: string, args?: Record<string, string>) =>
     request<Command>("POST", `/api/devices/${deviceId}/commands`, { action, target, args }),
   disks: (deviceId: string) => request<DiskReport>("GET", `/api/devices/${deviceId}/disks`),
-  diskAction: (deviceId: string, action: "format" | "partition" | "mount" | "unmount" | "share" | "encrypt" | "unlock", args: Record<string, string>) =>
-    request<Command & { recovery_key?: string }>("POST", `/api/devices/${deviceId}/disks/${action}`, args),
+  diskAction: (deviceId: string, action: "format" | "partition" | "mount" | "unmount" | "share", args: Record<string, string>) =>
+    request<Command>("POST", `/api/devices/${deviceId}/disks/${action}`, args),
   dockerStorage: (deviceId: string) => request<DockerStorage>("GET", `/api/devices/${deviceId}/docker`),
   dockerPrune: (deviceId: string, body: { trim: boolean; dangling: boolean; unused: boolean; build_cache: boolean; cache_days: number }) =>
     request<Command>("POST", `/api/devices/${deviceId}/docker/prune`, { ...body, confirm: "prune" }),

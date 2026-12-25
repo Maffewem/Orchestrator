@@ -146,6 +146,14 @@ body {
   .stack-table td[data-label=""] {
     justify-content: flex-end;
   }
+  /* A cell spanning the row is a details panel, not a labelled value. */
+  .stack-table td[colspan] {
+    display: block;
+    text-align: left;
+  }
+  .stack-table td[colspan]::before {
+    display: none;
+  }
 }
 
 /* Inputs fill their container unless a width utility says otherwise. As a component it sits below

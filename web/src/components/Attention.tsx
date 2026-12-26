@@ -3,7 +3,8 @@ import { Link } from "react-router";
 import { CircleCheck } from "lucide-react";
 import { api, type Device, type Project } from "../api";
 import { clearSnoozes, isSnoozed, needs, readSnoozes, snooze, snoozeHours, type Action, type Need } from "../attention";
-import { bytes, cx, usePoll } from "../lib";
+import { cx, usePoll } from "../lib";
+import { pruneSummary } from "../prune";
 import { useCan } from "./auth";
 import { confirmDialog } from "./dialogs";
 import { waitFor } from "./ContainerTable";
@@ -41,9 +42,11 @@ export default function Attention({ devices, projects, onChanged }: { devices: D
     try {
       if (a.do === "prune") {
         const r = await run((await api.dockerPrune(a.device, { trim: true, dangling: true, unused: false, build_cache: true, cache_days: 7 })).id);
-        const freed = (JSON.parse(r.output ?? "{}") as { reclaimed?: number }).reclaimed ?? 0;
-        setSaid(freed > 0 ? `Freed about ${bytes(freed)} on ${dev}.` : `There was nothing old to clear on ${dev}, so something else is using the space.`);
-        if (freed <= 0) return;
+        const out = JSON.parse(r.output || "{}") as { reclaimed?: number; cache_held?: number };
+        const freed = out.reclaimed ?? 0;
+        const nothing = freed <= 0 && !out.cache_held;
+        setSaid(nothing ? `There was nothing old to clear on ${dev}, so something else is using the space.` : `${dev}: ${pruneSummary(r.output)}`);
+        if (nothing) return;
       } else if (a.do === "memory") {
         await api.patchProject(a.project, { runtime: { memory_mb: a.mb } });
         if (devices.find((d) => d.id === a.device)?.containers.find((c) => c.id === a.container)?.state !== "running") await run((await api.command(a.device, "container.start", a.container)).id);

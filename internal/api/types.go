@@ -990,6 +990,7 @@ type DockerImageVersion struct {
 	Created   int64  `json:"created"`
 	InUse     bool   `json:"in_use"`
 	Removable bool   `json:"removable"` // a prune with the current keep setting would remove it
+	OwnSize   int64  `json:"own_size"`  // the part of Size no other image uses
 }
 
 // DockerImageGroup is every built image of one worker, newest first.
@@ -1014,12 +1015,13 @@ type DockerStorage struct {
 	Workers        []DockerImageGroup `json:"workers"`
 	BuildCache     int64              `json:"build_cache"`
 	BuildCacheFree int64              `json:"build_cache_reclaimable"`
-	Reclaimable    int64              `json:"reclaimable"` // dangling + removable worker images + reclaimable cache (an estimate)
+	Reclaimable    int64              `json:"reclaimable"` // own layers of dangling and removable worker images, and old unused cache (an estimate)
 }
 
 // DockerPruneResult is what a prune did.
 type DockerPruneResult struct {
 	ImagesRemoved int      `json:"images_removed"`
 	Reclaimed     int64    `json:"reclaimed"`
+	CacheHeld     int64    `json:"cache_held"` // removed image layers that build cache still keeps on disk
 	Steps         []string `json:"steps"`
 }

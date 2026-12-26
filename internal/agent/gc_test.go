@@ -164,3 +164,49 @@ func fmtInt(n int64) string {
 	}
 	return s
 }
+
+// Versions of a worker share their base layers, and recent build cache keeps removed layers on
+// disk. Neither may be counted as space a prune frees.
+func TestPruneCountsOnlyWhatLeavesTheDisk(t *testing.T) {
+	var mu sync.Mutex
+	removed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !removed { // a1 and b2 share 200; a1's own 5 is also a build cache record
+			w.Write([]byte(`{"LayersSize":210,"Images":[
+			 {"Id":"a","RepoTags":["orchestrator/web:a1"],"Created":1000,"Size":205,"SharedSize":200},
+			 {"Id":"b","RepoTags":["orchestrator/web:b2"],"Created":2000,"Size":205,"SharedSize":200,"Containers":1}],
+			 "BuildCache":[{"Shared":true,"Size":200},{"Shared":true,"Size":5}]}`))
+			return
+		}
+		w.Write([]byte(`{"LayersSize":205,"Images":[
+		 {"Id":"b","RepoTags":["orchestrator/web:b2"],"Created":2000,"Size":205,"Containers":1}],
+		 "BuildCache":[{"Shared":true,"Size":200},{"Shared":false,"Size":5}]}`))
+	})
+	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"Id":"c1","Names":["/web"],"ImageID":"b"}]`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		removed = removed || r.Method == "DELETE"
+		mu.Unlock()
+		w.Write([]byte(`{}`))
+	})
+	d := fakeEngine(t, mux)
+	rep, err := d.DockerReport(context.Background(), 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Reclaimable != 5 || rep.BuildCacheFree != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+	res, err := d.Prune(context.Background(), PruneOptions{Keep: 1, Trim: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reclaimed != 0 || res.CacheHeld != 5 {
+		t.Fatalf("result: %+v", res)
+	}
+}

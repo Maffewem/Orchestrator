@@ -20,7 +20,9 @@ import (
 // deployment still in flight), are never touched.
 
 const (
-	gcMinAge     = time.Hour
+	gcMinAge = time.Hour
+	// gcCacheAge is the age a prune leaves build cache for unless "all of it" is chosen.
+	gcCacheAge   = 7 * 24 * time.Hour
 	gcRepoPrefix = "orchestrator/"
 )
 
@@ -118,16 +120,40 @@ type dfImage struct {
 	RepoTags   []string `json:"RepoTags"`
 	Created    int64    `json:"Created"`
 	Size       int64    `json:"Size"`
+	SharedSize int64    `json:"SharedSize"` // layers other images also use; -1 = not worked out
 	Containers int64    `json:"Containers"`
 }
 
+// ownSize is what removing this image alone gives back: its layers that no other image uses.
+func (im dfImage) ownSize() int64 {
+	if im.SharedSize > 0 {
+		return max(im.Size-im.SharedSize, 0)
+	}
+	return im.Size
+}
+
 type dfResult struct {
-	LayersSize int64     `json:"LayersSize"`
-	Images     []dfImage `json:"Images"`
-	BuildCache []struct {
-		InUse bool  `json:"InUse"`
-		Size  int64 `json:"Size"`
-	} `json:"BuildCache"`
+	LayersSize int64        `json:"LayersSize"`
+	Images     []dfImage    `json:"Images"`
+	BuildCache []dfCacheUse `json:"BuildCache"`
+}
+
+type dfCacheUse struct {
+	InUse      bool      `json:"InUse"`
+	Shared     bool      `json:"Shared"` // the same bytes as an image layer, so already in LayersSize
+	Size       int64     `json:"Size"`
+	CreatedAt  time.Time `json:"CreatedAt"`
+	LastUsedAt time.Time `json:"LastUsedAt"`
+}
+
+// cacheOnly is the disk held by build cache and no image.
+func (r dfResult) cacheOnly() (n int64) {
+	for _, b := range r.BuildCache {
+		if !b.Shared {
+			n += b.Size
+		}
+	}
+	return
 }
 
 func isDangling(im dfImage) bool {
@@ -194,8 +220,10 @@ func (d *Docker) DockerReport(ctx context.Context, keep int, maxBytes int64) (*a
 		rep.ImagesSize += im.Size
 		if isDangling(im) {
 			rep.Dangling++
-			rep.DanglingSize += im.Size
-			rep.Reclaimable += im.Size
+			rep.DanglingSize += im.ownSize()
+			if im.Containers <= 0 {
+				rep.Reclaimable += im.ownSize()
+			}
 			continue
 		}
 		if im.Containers <= 0 {
@@ -203,7 +231,20 @@ func (d *Docker) DockerReport(ctx context.Context, keep int, maxBytes int64) (*a
 			rep.UnusedSize += im.Size
 		}
 	}
+	own := map[string]int64{}
+	for _, im := range df.Images {
+		own[im.ID] = im.ownSize()
+	}
 	for _, im := range imgs {
+		gone := 0 // tags of this image a prune would remove; its layers go only with the last one
+		for _, t := range im.Tags {
+			if removable[t] {
+				gone++
+			}
+		}
+		if gone > 0 && gone == len(im.Tags) {
+			rep.Reclaimable += own[im.ID]
+		}
 		for _, t := range im.Tags {
 			repo, _ := splitImage(t)
 			if !strings.HasPrefix(repo, gcRepoPrefix) {
@@ -215,10 +256,7 @@ func (d *Docker) DockerReport(ctx context.Context, keep int, maxBytes int64) (*a
 				g = &api.DockerImageGroup{Repo: repo, Worker: w, Orphaned: !live[w]}
 				groups[repo] = g
 			}
-			g.Versions = append(g.Versions, api.DockerImageVersion{Tag: t, ID: im.ID, Size: im.Size, Created: im.Created, InUse: im.InUse, Removable: removable[t]})
-			if removable[t] {
-				rep.Reclaimable += im.Size
-			}
+			g.Versions = append(g.Versions, api.DockerImageVersion{Tag: t, ID: im.ID, Size: im.Size, OwnSize: own[im.ID], Created: im.Created, InUse: im.InUse, Removable: removable[t]})
 		}
 	}
 	for _, g := range groups {
@@ -228,11 +266,18 @@ func (d *Docker) DockerReport(ctx context.Context, keep int, maxBytes int64) (*a
 	sort.Slice(rep.Workers, func(i, j int) bool { return rep.Workers[i].Worker < rep.Workers[j].Worker })
 	for _, b := range df.BuildCache {
 		rep.BuildCache += b.Size
-		if !b.InUse {
-			rep.BuildCacheFree += b.Size
+		if b.InUse || b.Shared {
+			continue
+		}
+		rep.BuildCacheFree += b.Size
+		used := b.LastUsedAt
+		if used.IsZero() {
+			used = b.CreatedAt
+		}
+		if now.Sub(used) >= gcCacheAge {
+			rep.Reclaimable += b.Size
 		}
 	}
-	rep.Reclaimable += rep.BuildCacheFree
 	return rep, nil
 }
 
@@ -307,16 +352,10 @@ func (d *Docker) Prune(ctx context.Context, opts PruneOptions) (*api.DockerPrune
 		res.Steps = append(res.Steps, "pruned build cache ("+strconv.FormatInt(out.SpaceReclaimed, 10)+" bytes)")
 	}
 	if after, _, _, err := d.gcSnapshot(ctx); err == nil {
-		bc := func(r dfResult) (n int64) {
-			for _, b := range r.BuildCache {
-				n += b.Size
-			}
-			return
-		}
-		res.Reclaimed = before.LayersSize - after.LayersSize + bc(before) - bc(after)
-		if res.Reclaimed < 0 {
-			res.Reclaimed = 0
-		}
+		// Images and the cache that no image shares, so a layer is counted once. Removing an
+		// image whose layers the build cache still holds therefore frees nothing.
+		res.Reclaimed = max(before.LayersSize+before.cacheOnly()-after.LayersSize-after.cacheOnly(), 0)
+		res.CacheHeld = max(after.cacheOnly()-before.cacheOnly(), 0)
 	}
 	return res, nil
 }

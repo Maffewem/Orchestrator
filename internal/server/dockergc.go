@@ -246,7 +246,11 @@ func (s *Server) dockerPruneResult(ctx context.Context, d *store.Device, c *api.
 	}
 	var out api.DockerPruneResult
 	json.Unmarshal([]byte(res.Output), &out)
-	s.event(ctx, d.ID, "info", "docker.prune", fmt.Sprintf("%s: Docker prune on %s freed about %s (%s)", who, d.Name, humanSize(out.Reclaimed), pruneWhat(c.Args)))
+	held := ""
+	if out.CacheHeld > 0 {
+		held = fmt.Sprintf("; build cache still holds %s of removed layers", humanSize(out.CacheHeld))
+	}
+	s.event(ctx, d.ID, "info", "docker.prune", fmt.Sprintf("%s: Docker prune on %s freed about %s (%s)%s", who, d.Name, humanSize(out.Reclaimed), pruneWhat(c.Args), held))
 }
 
 // dockerGCTick runs the scheduled prune on every online device that supports it.

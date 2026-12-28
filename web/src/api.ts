@@ -206,7 +206,7 @@ export interface DockerGCPolicy {
   cache_days: number;
   next_run?: string;
 }
-export interface DockerImageVersion { tag: string; id: string; size: number; created: number; in_use: boolean; removable: boolean }
+export interface DockerImageVersion { tag: string; id: string; size: number; created: number; in_use: boolean; removable: boolean; own_size?: number }
 export interface DockerImageGroup { repo: string; worker: string; orphaned: boolean; versions: DockerImageVersion[] }
 export interface DockerStorage {
   root_dir: string;

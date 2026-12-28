@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Eraser, RefreshCw } from "lucide-react";
 import { api, type Device } from "../api";
 import { bytes, usePoll } from "../lib";
+import { pruneSummary } from "../prune";
 import { Badge, Button, Card, CardHeader, ErrorNote, Loading, Modal } from "./ui";
 import { confirmDialog, notify } from "./dialogs";
 import { waitFor } from "./ContainerTable";
@@ -32,7 +33,7 @@ export default function DockerStorage({ d }: { d: Device }) {
               <Stat label="Images" value={`${r.images} · ${bytes(r.layers_size)}`} sub="shared layers counted once" />
               <Stat label="Untagged" value={`${r.dangling} · ${bytes(r.dangling_size)}`} sub="left behind by new pulls" />
               <Stat label="Build cache" value={bytes(r.build_cache)} sub={`${bytes(r.build_cache_reclaimable)} not in use`} />
-              <Stat label="Could be freed" value={`~${bytes(r.reclaimable)}`} sub={`keeping ${r.keep || "all"} per worker`} />
+              <Stat label="Could be freed" value={`~${bytes(r.reclaimable)}`} sub={`keeping ${r.keep || "all"} per worker; shared layers stay`} />
             </dl>
             {r.workers.length === 0 && <p className="text-neutral-500">No images built by Orchestrator are on this device.</p>}
             {r.workers.map((g) => (
@@ -47,6 +48,7 @@ export default function DockerStorage({ d }: { d: Device }) {
                       <span className="min-w-0 break-all font-mono text-xs">{v.tag.split(":").pop()}</span>
                       <span className="flex items-center gap-2 text-xs text-neutral-500">
                         {new Date(v.created * 1000).toLocaleDateString()} · {bytes(v.size)}
+                        {v.own_size !== undefined && v.own_size < v.size && ` (${bytes(v.own_size)} not shared)`}
                         {v.in_use && <Badge tone="ok">running</Badge>}
                         {v.removable && <Badge tone="warn">would be removed</Badge>}
                       </span>
@@ -97,8 +99,7 @@ function PruneDialog({ d, onClose }: { d: Device; onClose: () => void }) {
     try {
       const r = await waitFor((await api.dockerPrune(d.id, { trim, dangling: dangling || unused, unused, build_cache: cache, cache_days: allCache ? 0 : 7 })).id);
       if (r.status === "failed") throw new Error(r.error ?? "Failed");
-      const out = JSON.parse(r.output ?? "{}") as { reclaimed?: number };
-      notify(`Freed about ${bytes(out.reclaimed ?? 0)}.`, "success");
+      notify(pruneSummary(r.output), "success");
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

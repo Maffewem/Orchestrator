@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -776,6 +777,8 @@ type fleetContainer struct {
 	// ProjectID/ProjectName are set for containers deployed by Orchestrator.
 	ProjectID   string `json:"project_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
+	// OldCopyOf names the project a container was deployed for, when that project now runs elsewhere.
+	OldCopyOf string `json:"old_copy_of,omitempty"`
 }
 
 func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
@@ -795,10 +798,18 @@ func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
 	for _, p := range projects {
 		names[p.ID] = p.Name
 		if p.Source.Type == store.SourceCompose {
-			stacks[p.DeviceID+"|"+p.Name] = p
+			stacks[p.DeviceID+"|"+serviceOf(p)] = p
 		}
 		if p.Runtime.Adopted {
 			adopted[p.DeviceID+"|"+serviceOf(p)] = p
+		}
+	}
+	// Where each project has copies now: its device, its replicas, and while a move runs, both ends.
+	home := map[string][]string{}
+	for _, p := range projects {
+		home[p.ID] = append([]string{p.DeviceID}, s.clusterPolicy(r.Context(), p.ID).Replicas...)
+		if v := s.migrationView(p.ID); v != nil && v.Status == migRunning {
+			home[p.ID] = append(home[p.ID], v.FromID, v.ToID)
 		}
 	}
 	out := []fleetContainer{}
@@ -812,7 +823,11 @@ func (s *Server) handleListContainers(w http.ResponseWriter, r *http.Request) {
 		for _, c := range marked {
 			fc := fleetContainer{Container: c, DeviceID: d.ID, DeviceName: d.Name, DeviceStatus: status, DeviceAddresses: addrs}
 			if id := c.Labels["orchestrator.project"]; names[id] != "" {
-				fc.ProjectID, fc.ProjectName = id, names[id]
+				if slices.Contains(home[id], d.ID) {
+					fc.ProjectID, fc.ProjectName = id, names[id]
+				} else {
+					fc.OldCopyOf = names[id]
+				}
 			} else if p := stacks[d.ID+"|"+c.ComposeProject]; p != nil && c.ComposeProject != "" {
 				fc.ProjectID, fc.ProjectName = p.ID, p.Name
 			} else if p := adopted[d.ID+"|"+c.Name]; p != nil && c.Labels["orchestrator.project"] == "" {

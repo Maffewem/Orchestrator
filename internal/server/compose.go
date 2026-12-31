@@ -121,7 +121,7 @@ func (s *Server) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	if req.Volumes && action == api.ActionStackDown {
 		args["volumes"] = "delete"
 	}
-	c, err := s.store.CreateCommand(r.Context(), d.ID, action, p.Name, args)
+	c, err := s.store.CreateCommand(r.Context(), d.ID, action, serviceOf(p), args)
 	if err != nil {
 		s.internal(w, err)
 		return

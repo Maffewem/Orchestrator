@@ -444,6 +444,13 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if in.Runtime.Protections == nil && in.Source.Type != store.SourceCompose && in.Source.Type != store.SourceCloudflare {
 		in.Runtime.Protections = &api.Protections{OwnNetwork: true, NoNewPrivileges: true, PidsLimit: api.DefaultPidsLimit}
 	}
+	if taken, err := s.serviceTaken(r.Context(), "", in.DeviceID, in.Name); err != nil {
+		s.internal(w, err)
+		return
+	} else if taken != "" {
+		writeError(w, http.StatusConflict, taken)
+		return
+	}
 	p := &store.Project{Name: in.Name, DeviceID: in.DeviceID, Source: in.Source, Runtime: in.Runtime}
 	if err := s.store.CreateProject(r.Context(), p); errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "a project with that name already exists")
@@ -550,6 +557,19 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	renamed := p.Source.Type != store.SourceCloudflare && in.Source.Type != store.SourceCloudflare && in.Name != p.Name
+	if renamed {
+		if taken, err := s.serviceTaken(r.Context(), p.ID, in.DeviceID, in.Name); err != nil {
+			s.internal(w, err)
+			return
+		} else if taken != "" {
+			writeError(w, http.StatusConflict, taken)
+			return
+		}
+		if name := s.runningService(r.Context(), was); in.Runtime.Container == "" && name != "" && name != serviceName(in.Name) {
+			in.Runtime.Container = name
+		}
+	}
 	oldRT := p.Runtime
 	p.Name, p.DeviceID, p.Source, p.Runtime = in.Name, in.DeviceID, in.Source, in.Runtime
 	if err := s.store.UpdateProject(r.Context(), p); errors.Is(err, store.ErrConflict) {
@@ -558,6 +578,9 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		s.internal(w, err)
 		return
+	}
+	if renamed {
+		s.renameTunnelRoutes(r.Context(), was.Name, p.Name)
 	}
 	s.applyLimitsLive(r.Context(), p, oldRT, oldDevice)
 	s.syncProxy(r.Context(), p.DeviceID)
@@ -599,7 +622,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		default:
 			action, target := api.ActionRemove, serviceOf(p)
 			if p.Source.Type == store.SourceCompose {
-				action, target = api.ActionStackDown, p.Name
+				action, target = api.ActionStackDown, serviceOf(p)
 			}
 			if _, err := s.store.CreateCommand(r.Context(), d.ID, action, target, nil); err != nil {
 				s.internal(w, err)

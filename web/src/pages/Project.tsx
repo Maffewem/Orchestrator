@@ -833,6 +833,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
   const [target, setTarget] = useState("");
   const [withData, setWithData] = useState(true);
   const [stopSource, setStopSource] = useState(true);
+  const [removeSource, setRemoveSource] = useState(true);
   const [fromBackup, setFromBackup] = useState(false);
   const isAdmin = useCan("admin");
   const [error, setError] = useState<string | null>(null);
@@ -934,6 +935,12 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
           />
           Stop the old container afterwards
         </div>
+        {stopSource && (
+          <div className="flex items-center gap-3 text-sm">
+            <Toggle checked={removeSource} onChange={setRemoveSource} label="Then remove it from the old device" />
+            Then remove it from the old device (volumes are kept)
+          </div>
+        )}
         {dst &&
           portClashes.map((c) => {
             const port = c.key.split("/")[0];
@@ -958,6 +965,7 @@ function MigrateCard({ p, onDone }: { p: Project; onDone: () => void }) {
                   device_id: target,
                   with_data: withData,
                   stop_source: stopSource,
+                  remove_source: stopSource && removeSource,
                   from_backup: sourceDown && fromBackup,
                   port_changes: dst ? neededChanges(p, dst, changes) : undefined,
                 }),

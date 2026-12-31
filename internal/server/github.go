@@ -302,7 +302,7 @@ func specFor(p *store.Project, commit *store.Commit) (api.DeploySpec, error) {
 			}
 			spec.Compose.Remote = githubRemote + p.Source.Repo + ".git#" + commit.SHA
 		}
-		spec.Service = p.Name
+		spec.Service = serviceOf(p)
 		spec.Ports, spec.Env, spec.Volumes, spec.Command, spec.Network, spec.Labels, spec.Dedicated, spec.Protections = nil, nil, nil, nil, "", nil, nil, nil
 	case store.SourceGitHub:
 		if commit == nil || commit.SHA == "" {

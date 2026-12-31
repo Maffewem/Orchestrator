@@ -87,7 +87,7 @@ func (s *Server) stopStaleCopies(ctx context.Context, p *store.Project, pol Clus
 		case d.Offline || cur == nil || cur.Offline || (p.Source.Type != store.SourceCompose && !runningCopy(cur, p)):
 			left = append(left, id)
 		case p.Source.Type == store.SourceCompose:
-			s.store.CreateCommand(ctx, id, api.ActionStackStop, p.Name, nil)
+			s.store.CreateCommand(ctx, id, api.ActionStackStop, serviceOf(p), nil)
 		case runningCopy(d, p):
 			c := findByName(d, serviceOf(p))
 			s.markStopped(ctx, id, *c)

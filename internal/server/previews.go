@@ -284,7 +284,8 @@ func (s *Server) deployPreview(ctx context.Context, p *store.Project, pv *store.
 		return d, s.store.UpdatePreview(ctx, pv)
 	}
 	cp := *p
-	cp.Name = p.Name + "--" + pv.Slug
+	cp.Name = serviceOf(p) + "--" + pv.Slug
+	cp.Runtime.Container = "" // a preview never takes the worker's own container name
 	cp.Source = previewSource(p.Source)
 	spec, err := specFor(&cp, commit)
 	if err != nil {
@@ -324,7 +325,7 @@ func (s *Server) removePreview(ctx context.Context, p *store.Project, pv *store.
 			}
 		}
 	} else if d, err := s.store.GetDevice(ctx, p.DeviceID); err == nil && hasCap(d, api.CapPreview) {
-		target := serviceName(p.Name + "--" + pv.Slug)
+		target := serviceName(serviceOf(p) + "--" + pv.Slug)
 		if _, err := s.store.CreateCommand(ctx, d.ID, api.ActionRemove, target, nil); err != nil {
 			s.log.Warn("previews: queue remove", "err", err)
 		}

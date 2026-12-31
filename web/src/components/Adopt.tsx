@@ -15,8 +15,8 @@ export function isSystem(c: { name: string; project_name?: string; labels?: Reco
 }
 
 /** Carries Orchestrator's label but no existing project owns it. It may be from a deleted project or built separately. */
-export function isUnowned(c: { name: string; project_name?: string; labels?: Record<string, string> }): boolean {
-  return !c.project_name && !!c.labels?.["orchestrator.project"] && !isSystem(c);
+export function isUnowned(c: { name: string; project_name?: string; old_copy_of?: string; labels?: Record<string, string> }): boolean {
+  return !c.project_name && !c.old_copy_of && !!c.labels?.["orchestrator.project"] && !isSystem(c);
 }
 
 /** Old blue/green copies (`name-previous-<timestamp>`) that nothing will start again. */
@@ -25,7 +25,9 @@ export function isPreviousCopy(c: { name: string; state: string }): boolean {
 }
 
 /** Exited containers clearly made by Orchestrator that no project owns: safe to offer for clean-up. */
-export function cleanable(c: { name: string; state: string; image?: string; project_name?: string; labels?: Record<string, string> }): boolean {
+export function cleanable(c: { name: string; state: string; image?: string; project_name?: string; old_copy_of?: string; labels?: Record<string, string> }): boolean {
+  // An old copy may still hold data a failover needs, so it is only removed one at a time.
+  if (c.old_copy_of) return false;
   if (c.state === "running" || c.project_name || isSystem(c)) return false;
   return isUnowned(c) || isPreviousCopy(c) || !!c.image?.startsWith("orchestrator/");
 }

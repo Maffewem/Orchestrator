@@ -439,7 +439,7 @@ export function MaintenanceModal({ d, onClose, onDone }: { d: Device; onClose: (
       setMoving(mine);
       for (const { p, to, port_changes } of going) {
         try {
-          const m = await api.migrateProject(p.id, { device_id: to, with_data: p.source.type !== "compose", stop_source: true, port_changes });
+          const m = await api.migrateProject(p.id, { device_id: to, with_data: p.source.type !== "compose", stop_source: true, remove_source: true, port_changes });
           setStarted((s) => ({ ...s, [p.id]: m }));
         } catch (err) {
           setStarted((s) => ({ ...s, [p.id]: err instanceof Error ? err.message : String(err) }));

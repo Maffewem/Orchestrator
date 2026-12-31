@@ -444,7 +444,7 @@ func (s *Server) handleHomeReturn(ctx context.Context, p *store.Project, pol Clu
 	}
 	// No fail-back: the worker stays where it is, so the copy left on the home device is stale.
 	if c := findByName(home, name); c != nil && stack && hasCap(home, api.CapPreview) && p.DeviceID != home.ID {
-		s.store.CreateCommand(ctx, home.ID, api.ActionStackStop, p.Name, nil)
+		s.store.CreateCommand(ctx, home.ID, api.ActionStackStop, serviceOf(p), nil)
 		s.event(ctx, home.ID, "info", "cluster.failover", fmt.Sprintf("%s is back. %s now runs on %s, so the old copy here was stopped", home.Name, p.Name, rec.ToName))
 	}
 	rec.Home = true

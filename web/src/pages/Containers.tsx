@@ -17,7 +17,7 @@ const SYSTEM = "System · Orchestrator (read-only)";
 
 /** A stack is an Orchestrator project or a Docker Compose project; anything else is standalone. */
 function stackOf(c: FleetContainer) {
-  return isSystem(c) ? SYSTEM : c.project_name ? `Project · ${c.project_name}` : c.compose_project ? `Compose · ${c.compose_project}` : "Standalone containers";
+  return isSystem(c) ? SYSTEM : c.project_name ? `Project · ${c.project_name}` : c.old_copy_of ? "Old copies left by moves" : c.compose_project ? `Compose · ${c.compose_project}` : "Standalone containers";
 }
 
 export default function ContainersPage() {

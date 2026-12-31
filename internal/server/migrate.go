@@ -147,6 +147,8 @@ type migrateRequest struct {
 	WithData *bool `json:"with_data"`
 	// StopSource stops the old container once the new one is verified.
 	StopSource bool `json:"stop_source"`
+	// RemoveSource also deletes the stopped old container or stack. Its volumes are kept.
+	RemoveSource bool `json:"remove_source"`
 	// FromBackup restores the newest backup on the server instead of copying live data. It is for
 	// a source device that is offline.
 	FromBackup bool `json:"from_backup"`
@@ -301,7 +303,7 @@ func (s *Server) startMigration(ctx context.Context, p *store.Project, req migra
 		}
 	}
 	go func() {
-		s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, useBackup, req.PortChanges)
+		s.runMigration(context.WithoutCancel(ctx), p, src, dst, withData, req.StopSource, req.RemoveSource, useBackup, req.PortChanges)
 		if done != nil {
 			v := s.migrationView(p.ID)
 			done(v != nil && v.Status == migDone)
@@ -464,7 +466,7 @@ func (s *Server) waitFor(ctx context.Context, timeout time.Duration, cond func()
 	}
 }
 
-func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource bool, useBackup *store.Backup, portChanges map[string]string) {
+func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *store.Device, withData, stopSource, removeSource bool, useBackup *store.Backup, portChanges map[string]string) {
 	m := &s.mig
 	fail := func(err error) {
 		m.update(p.ID, func(v *MigrationView) {
@@ -678,8 +680,14 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 	s.logDomainMoves(ctx, p, dst)
 	if src != nil && stopSource && !src.Offline && p.Source.Type == store.SourceCompose {
 		m.step(p.ID, "Stopping the old stack on "+src.Name)
-		if _, err := s.store.CreateCommand(ctx, src.ID, api.ActionStackStop, p.Name, nil); err != nil {
+		if _, err := s.store.CreateCommand(ctx, src.ID, api.ActionStackStop, name, nil); err != nil {
 			s.log.Error("migrate: stop source stack", "err", err)
+		}
+		if removeSource && hasCap(src, api.CapCompose) {
+			m.step(p.ID, "Removing the old stack from "+src.Name+" (volumes are kept)")
+			if _, err := s.store.CreateCommand(ctx, src.ID, api.ActionStackDown, name, nil); err != nil {
+				s.log.Error("migrate: remove source stack", "err", err)
+			}
 		}
 	} else if src != nil && stopSource && !src.Offline {
 		if c := findByName(src, name); c != nil && hasCap(src, api.CapPreview) {
@@ -687,6 +695,12 @@ func (s *Server) runMigration(ctx context.Context, p *store.Project, src, dst *s
 			s.markStopped(ctx, src.ID, *c)
 			if _, err := s.store.CreateCommand(ctx, src.ID, api.ActionStop, c.ID, nil); err != nil {
 				s.log.Error("migrate: stop source", "err", err)
+			}
+			if removeSource {
+				m.step(p.ID, "Removing the old container from "+src.Name+" (volumes are kept)")
+				if _, err := s.store.CreateCommand(ctx, src.ID, api.ActionRemove, name, nil); err != nil {
+					s.log.Error("migrate: remove source", "err", err)
+				}
 			}
 		}
 	}

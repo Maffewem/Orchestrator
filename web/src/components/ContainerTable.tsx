@@ -171,6 +171,13 @@ export default function ContainerTable({
         <Link to={`/projects/${c.project_id}`} className="ml-4 text-xs text-primary hover:underline">
           project: {c.project_name}
         </Link>
+      ) : "old_copy_of" in c && c.old_copy_of ? (
+        <span
+          className="ml-4 inline-block rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600"
+          title="The project now runs on another device. Remove this copy once you no longer need it; volumes are kept unless you choose otherwise."
+        >
+          old copy of {c.old_copy_of}
+        </span>
       ) : (c.compose_project || isUnowned(c)) && (
         <span className="ml-4 inline-flex flex-wrap items-center gap-1.5 align-middle">
           {c.compose_project && <span className="text-xs text-neutral-500">stack: {c.compose_project}</span>}

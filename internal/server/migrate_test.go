@@ -106,7 +106,7 @@ func TestMigrateProjectWithData(t *testing.T) {
 		t.Fatalf("same device: %d", code)
 	}
 	var v MigrationView
-	if code := h.do("POST", "/api/projects/"+p.ID+"/migrate", adminToken, map[string]any{"device_id": newReg.DeviceID, "stop_source": true}, &v); code != http.StatusAccepted {
+	if code := h.do("POST", "/api/projects/"+p.ID+"/migrate", adminToken, map[string]any{"device_id": newReg.DeviceID, "stop_source": true, "remove_source": true}, &v); code != http.StatusAccepted {
 		t.Fatalf("migrate: %d", code)
 	}
 	for i := 0; i < 400 && v.Status == migRunning; i++ {
@@ -123,7 +123,7 @@ func TestMigrateProjectWithData(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{oldReg.DeviceID + ":" + api.ActionBackup, newReg.DeviceID + ":" + api.ActionDeploy, newReg.DeviceID + ":" + api.ActionRestore, oldReg.DeviceID + ":" + api.ActionStop}
+	want := []string{oldReg.DeviceID + ":" + api.ActionBackup, newReg.DeviceID + ":" + api.ActionDeploy, newReg.DeviceID + ":" + api.ActionRestore, oldReg.DeviceID + ":" + api.ActionStop, oldReg.DeviceID + ":" + api.ActionRemove}
 	idx := 0
 	for _, l := range log {
 		if idx < len(want) && l == want[idx] {

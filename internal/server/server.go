@@ -231,6 +231,7 @@ func (s *Server) Run(ctx context.Context) {
 	go s.backupLoop(ctx)
 	s.startHTTPS(ctx)
 	s.recoverMigrations(ctx)
+	s.repairRenamed(ctx)
 	go s.afterBoot(ctx)
 	t := time.NewTicker(s.cfg.HeartbeatInterval)
 	defer t.Stop()

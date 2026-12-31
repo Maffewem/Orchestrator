@@ -218,7 +218,7 @@ func containerOwner(projects []*store.Project, d *store.Device, c api.Container)
 		if p.DeviceID != d.ID {
 			continue
 		}
-		if p.Source.Type == store.SourceCompose && c.ComposeProject != "" && c.ComposeProject == p.Name {
+		if p.Source.Type == store.SourceCompose && c.ComposeProject != "" && c.ComposeProject == serviceOf(p) {
 			return p
 		}
 		if p.Runtime.Adopted && serviceOf(p) == c.Name {

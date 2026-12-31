@@ -740,7 +740,7 @@ func projectPorts(p *store.Project, d *store.Device) []int {
 		}
 	}
 	for _, c := range d.Containers {
-		mine := c.Labels["orchestrator.project"] == p.ID || (p.Source.Type == store.SourceCompose && c.ComposeProject == p.Name)
+		mine := c.Labels["orchestrator.project"] == p.ID || (p.Source.Type == store.SourceCompose && c.ComposeProject == serviceOf(p))
 		if !mine {
 			continue
 		}

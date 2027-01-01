@@ -93,6 +93,7 @@ type Server struct {
 	cfdMu            sync.Mutex
 	cfMgmtURL        string // Cloudflare tunnel log stream endpoint; empty means the default (tests override it)
 	tunnelLogs       tunnelLogHub
+	meshMu           sync.Mutex // one mesh join or leave is set up at a time
 	tunnelCreate     sync.Mutex // one tunnel is created at a time, so a device never gets two
 	cfdLatest        string     // newest cloudflared release, see tunnel_update.go
 	cfdTried         time.Time  // last lookup, successful or not
@@ -392,6 +393,8 @@ func (s *Server) Handler() http.Handler {
 	admin("PATCH /api/projects/{id}", s.handleUpdateProject)
 	admin("DELETE /api/projects/{id}", s.handleDeleteProject)
 	admin("POST /api/projects/{id}/stack", s.handleStackAction)
+	admin("GET /api/devices/{id}/mesh", s.handleGetMesh)
+	admin("PUT /api/devices/{id}/mesh", s.handleSetMesh)
 	admin("GET /api/devices/{id}/tunnel", s.handleGetTunnel)
 	admin("GET /api/devices/{id}/tunnel/logs", s.handleTunnelLogs)
 	admin("PUT /api/devices/{id}/tunnel", s.handleSetTunnel)

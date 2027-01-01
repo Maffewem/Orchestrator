@@ -378,6 +378,8 @@ func (s *Server) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.event(r.Context(), d.ID, "error", "proxy.sync", fmt.Sprintf("Domain proxy on %s failed: %s", d.Name, res.Error))
 		}
+	case api.ActionMeshSync:
+		s.finishMesh(r.Context(), d, c, res)
 	case api.ActionTunnelSync:
 		if res.OK {
 			s.event(r.Context(), d.ID, "info", "tunnel.sync", "Cloudflare Tunnel on "+d.Name+" updated")
@@ -647,6 +649,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.forgetMesh(r.Context(), d.ID)
 	if err := s.store.DeleteDevice(r.Context(), d.ID); err != nil {
 		s.internal(w, err)
 		return

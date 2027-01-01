@@ -53,6 +53,9 @@ func (a *Agent) hostInfo() api.HostInfo {
 		h.Capabilities = monitorCaps()
 	}
 	h.Capabilities = append(h.Capabilities, hardwareCaps()...)
+	if meshSupported(runtime.GOOS, runtime.GOARCH) && !a.cfg.MonitorOnly {
+		h.Capabilities = append(h.Capabilities, api.CapMesh)
+	}
 	if runtime.GOOS == "linux" && !h.InContainer && !a.cfg.MonitorOnly {
 		// A dedicated address needs the agent to speak on the device's own LAN.
 		h.Capabilities = append(h.Capabilities, api.CapDedicatedIP, api.CapDedicatedVLAN, api.CapDedicatedDHCPRaw, api.CapDedicatedRelease)
@@ -71,6 +74,7 @@ func (a *Agent) hostInfo() api.HostInfo {
 		h.MemoryTotal = meminfo()["MemTotal"]
 	}
 	h.Addresses = addresses()
+	h.MeshIP = meshIP()
 	h.ServerVia = a.serverVia()
 	h.Network = a.network()
 	h.Tunnel = a.tunnelInfo()
@@ -89,7 +93,7 @@ func addresses() []string {
 	}
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 ||
-			strings.HasPrefix(ifc.Name, "docker") || strings.HasPrefix(ifc.Name, "br-") || strings.HasPrefix(ifc.Name, "veth") || strings.HasPrefix(ifc.Name, "orch-") {
+			strings.HasPrefix(ifc.Name, "docker") || strings.HasPrefix(ifc.Name, "br-") || strings.HasPrefix(ifc.Name, "veth") || strings.HasPrefix(ifc.Name, "orch-") || strings.HasPrefix(ifc.Name, meshIface) {
 			// orch-* are the interfaces the agent manages itself (worker access, networks).
 			continue
 		}

@@ -37,6 +37,9 @@ type HostInfo struct {
 	// Network details each address: its interface and, where the agent can tell, whether it
 	// was handed out by DHCP and so may change.
 	Network []NetAddr `json:"network,omitempty"`
+	// MeshIP is the device's address on the Cloudflare Mesh private network, when it has joined. It is
+	// kept out of Addresses, which describe the networks the device is physically on.
+	MeshIP string `json:"mesh_ip,omitempty"`
 	// Tunnel describes the cloudflared container the agent runs, when there is one.
 	Tunnel *TunnelInfo `json:"tunnel,omitempty"`
 	// Power is the supply a Compute Blade reports (only sent while its LED profile is "blade").
@@ -145,6 +148,7 @@ const (
 	CapFileFetch        = "filefetch"          // file.fetch, checksum or upload of a stored server backup; file.store reports the checksum
 	CapCompose          = "compose"            // deploy of a Compose stack, and stack.start/stop/down
 	CapTunnel           = "tunnel"             // tunnel.sync, runs cloudflared
+	CapMesh             = "mesh"               // mesh.sync: joins or leaves the Cloudflare Mesh private network (64-bit only)
 	CapTunnelUpdate     = "tunnel-update"      // tunnel.sync with Args["update"]: pull the newest cloudflared and recreate; reports its version
 	CapDiscover         = "discover"           // finds the server again by itself when its address changes
 	CapServerInstall    = "server-install"     // server.install, sets up a new Orchestrator server from a transfer bundle
@@ -544,6 +548,8 @@ const (
 	// ActionTunnelSync runs (or, with an empty Args["token"], removes) the device's cloudflared container.
 	// With Args["update"] == "1" it also pulls the newest image and recreates the container if that changed it.
 	ActionTunnelSync = "tunnel.sync"
+	// ActionMeshSync joins (or, with an empty Args["token"], leaves) the Cloudflare Mesh network.
+	ActionMeshSync = "mesh.sync"
 
 	// LED, SSH: see internal/agent/leds.go and sshctl.go. Not part of the generic commands API.
 	ActionLEDList     = "led.list"

@@ -49,6 +49,7 @@ No cloud account, no per-seat pricing, no port forwarding. A small agent on each
 **Networking and domains**
 - **Domains:** set a base domain and every project gets `name.<base>`, plus custom domains and path routes. Each device runs its own Caddy proxy with automatic certificates.
 - **Cloudflare Tunnel** per device (direct or via Caddy), with public hostnames and DNS records managed for you, and a cloudflared update badge.
+- **Private network (Beta)** between devices on different networks through Cloudflare Mesh (64-bit devices); see [docs/PRIVATE_NETWORK.md](docs/PRIVATE_NETWORK.md).
 - **Worker login:** require an Orchestrator account before a worker's site loads.
 - **Dedicated address per worker** using macvlan ([docs/DEDICATED_IP.md](docs/DEDICATED_IP.md)).
 
@@ -182,7 +183,7 @@ Feature work lands on `dev` first and is promoted to `main` in batches. Keep pro
 
 ## What is Beta or untested live
 
-Beta means the feature is on the `dev` channel and may change. Several features have unit and integration tests but have **not yet been exercised end to end on real infrastructure**, including: Caddy domains and worker login, pull request previews through Caddy, Cloudflare Pages and Workers deploys, Cloudflare Tunnel management, server backup restore and cloud destinations, SSO with a real identity provider, Node.js builds with real Docker, adopted-container redeploys, cluster failover and standby promotion, disk partitioning and formatting, device rebuild from a gold image, and AI workspaces. Test these on non-critical devices first, and read the matching page in `docs/`.
+Beta means the feature is on the `dev` channel and may change. Several features have unit and integration tests but have **not yet been exercised end to end on real infrastructure**, including: Caddy domains and worker login, pull request previews through Caddy, Cloudflare Pages and Workers deploys, Cloudflare Tunnel management, the Cloudflare Mesh private network, server backup restore and cloud destinations, SSO with a real identity provider, Node.js builds with real Docker, adopted-container redeploys, cluster failover and standby promotion, disk partitioning and formatting, device rebuild from a gold image, and AI workspaces. Test these on non-critical devices first, and read the matching page in `docs/`.
 
 Roadmap ideas: alerts to email and Discord, previews for fork pull requests, real VM support, deploying one project to several devices, and a GitHub App instead of a personal access token.
 

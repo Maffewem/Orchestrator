@@ -5,6 +5,7 @@ import { api, type Device, type DeviceRange, type TunnelRoute, type TunnelView }
 import { useCrumbs } from "../components/Layout";
 import ContainerTable from "../components/ContainerTable";
 import TunnelLogs from "../components/TunnelLogs";
+import MeshCard from "../components/Mesh";
 import { ImportContainers } from "../components/Adopt";
 import { useCan } from "../components/auth";
 import { Badge, Button, Card, CardHeader, ErrorNote, Field, FoldCard, HealthBadge, ChartTimes, LineChart, Loading, Meter, StatusDot, Tabs, inputClass, SecretInput } from "../components/ui";
@@ -560,6 +561,7 @@ function DeviceOverview({ d, onChanged }: { d: Device; onChanged: () => void }) 
         </FoldCard>}
         {!d.host.monitor_only && <ProxyCard d={d} />}
         {!d.host.monitor_only && <TunnelCard d={d} />}
+        {!d.host.monitor_only && <MeshCard d={d} />}
         {d.labels.length > 0 && (
           <Card>
             <CardHeader title="Roles" />

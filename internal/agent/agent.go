@@ -459,6 +459,10 @@ func (a *Agent) execute(ctx context.Context, c api.Command) api.CommandResult {
 		scancel()
 	case api.ActionTunnelSync:
 		err = a.syncTunnel(cctx, c.Args["token"], c.Args["update"] == "1")
+	case api.ActionMeshSync:
+		mctx, mcancel := context.WithTimeout(ctx, 10*time.Minute) // the image is pulled on first use
+		output, err = a.syncMesh(mctx, c.Args["token"])
+		mcancel()
 	case api.ActionProxySync:
 		err = a.syncProxy(cctx, c.Args["caddyfile"], c.Args["cloudflare_token"])
 	case api.ActionDiskList, api.ActionDiskFormat, api.ActionDiskPartition, api.ActionDiskMount, api.ActionDiskUnmount, api.ActionShareMount:

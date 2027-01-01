@@ -273,6 +273,16 @@ export interface ContainerIssue {
   restarts?: number;
 }
 
+export interface MeshView {
+  unsupported?: string;
+  cloudflare_connected: boolean;
+  enabled: boolean;
+  state?: string;
+  ip?: string;
+  error?: string;
+  peers: { id: string; name: string; ip: string; online: boolean }[];
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -1754,6 +1764,8 @@ export const api = {
     if (q.host) p.set("host", q.host);
     return request<TunnelLogPage>("GET", `/api/devices/${id}/tunnel/logs?${p}`);
   },
+  mesh: (id: string) => request<MeshView>("GET", `/api/devices/${id}/mesh`),
+  setMesh: (id: string, enabled: boolean) => request<MeshView>("PUT", `/api/devices/${id}/mesh`, { enabled }),
   tunnel: (id: string) => request<TunnelView>("GET", `/api/devices/${id}/tunnel`),
   setTunnel: (id: string, token: string) => request<TunnelView>("PUT", `/api/devices/${id}/tunnel`, { token }),
   updateTunnel: (id: string) => request<TunnelView>("POST", `/api/devices/${id}/tunnel/update`),

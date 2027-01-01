@@ -240,7 +240,7 @@ func localHosts() []string {
 }
 
 func virtualIface(name string) bool {
-	for _, p := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "lxc"} {
+	for _, p := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "lxc", meshIface} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}

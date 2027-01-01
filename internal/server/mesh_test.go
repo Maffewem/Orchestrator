@@ -53,3 +53,20 @@ func TestPrepareMeshAccount(t *testing.T) {
 		}
 	}
 }
+
+// A refusal names the step and the permission it needs.
+func TestMeshRefusalNamesStep(t *testing.T) {
+	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"success":false,"errors":[{"message":"Authentication error"}]}`)
+	}))
+	defer cf.Close()
+	s := newBackupTestServer(t)
+	s.cloudflareAPI = cf.URL
+	err := s.prepareMeshAccount(context.Background(), "tok", "acct")
+	for _, want := range []string{"team name", "/accounts/acct/access/organizations", "Identity Providers"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q in %v", want, err)
+		}
+	}
+}

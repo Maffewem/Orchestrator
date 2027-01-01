@@ -149,7 +149,7 @@ func (s *Server) handleSetMesh(w http.ResponseWriter, r *http.Request) {
 		err = s.prepareMeshAccount(ctx, tok, acct)
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, meshAPIError(err))
+		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	if !had || cfg.Account != acct {
@@ -157,8 +157,8 @@ func (s *Server) handleSetMesh(w http.ResponseWriter, r *http.Request) {
 			ID string `json:"id"`
 		}
 		body := map[string]any{"name": "orchestrator-" + slug(d.Name) + "-" + d.ID[len(d.ID)-6:]}
-		if err := s.cfCall(ctx, tok, http.MethodPost, "/accounts/"+acct+"/warp_connector", body, &node); err != nil {
-			writeError(w, http.StatusBadGateway, meshAPIError(err))
+		if err := s.meshCall(ctx, tok, "creating the Mesh node", meshPermNode, http.MethodPost, "/accounts/"+acct+"/warp_connector", body, &node); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
 		cfg = meshConfig{Account: acct, NodeID: node.ID}
@@ -168,8 +168,8 @@ func (s *Server) handleSetMesh(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.cfCall(ctx, tok, http.MethodGet, "/accounts/"+acct+"/warp_connector/"+cfg.NodeID+"/token", nil, &cfg.Token); err != nil {
-		writeError(w, http.StatusBadGateway, meshAPIError(err))
+	if err := s.meshCall(ctx, tok, "fetching the node's token", meshPermNode, http.MethodGet, "/accounts/"+acct+"/warp_connector/"+cfg.NodeID+"/token", nil, &cfg.Token); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	cfg.Error = ""
@@ -185,9 +185,27 @@ func (s *Server) handleSetMesh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, s.meshView(ctx, d))
 }
 
-func meshAPIError(err error) string {
-	return "Cloudflare refused: " + strings.TrimPrefix(err.Error(), "cloudflare: ") +
-		". The token in Settings needs Account permissions Zero Trust > Edit and Cloudflare One Connector: WARP > Edit, and Zero Trust must be set up on the account (the Free plan is enough)."
+// The token permissions each step of a join needs, as Cloudflare names them.
+const (
+	meshPermZone    = "Zone > Zone > Read"
+	meshPermOrg     = "Account > Access: Organizations, Identity Providers, and Groups > Read"
+	meshPermDevices = "Account > Zero Trust > Edit"
+	meshPermNode    = "Account > Cloudflare One Connector: WARP > Edit"
+)
+
+// meshCall is cfCall with a failure that says which step was refused and what it needs.
+// Cloudflare answers a missing permission with only "Authentication error".
+func (s *Server) meshCall(ctx context.Context, tok, step, perm, method, path string, body, out any) error {
+	err := s.cfCall(ctx, tok, method, path, body, out)
+	if err == nil {
+		return nil
+	}
+	msg := fmt.Sprintf("Cloudflare refused %s (%s %s): %s.", step, method, strings.SplitN(path, "?", 2)[0], strings.TrimSuffix(strings.TrimPrefix(err.Error(), "cloudflare: "), "."))
+	var ce *cfError
+	if errors.As(err, &ce) && (ce.Status == http.StatusUnauthorized || ce.Status == http.StatusForbidden) {
+		msg += " The token in Settings needs " + perm + ", and its account resources must include this account."
+	}
+	return errors.New(msg)
 }
 
 // meshAccount is the account set for Pages and Workers, or the one that owns the token's first zone.
@@ -196,7 +214,7 @@ func (s *Server) meshAccount(ctx context.Context, tok string) (string, error) {
 		return a, nil
 	}
 	var zones []cfZone
-	if err := s.cfCall(ctx, tok, http.MethodGet, "/zones?per_page=5", nil, &zones); err != nil {
+	if err := s.meshCall(ctx, tok, "looking up the account", meshPermZone, http.MethodGet, "/zones?per_page=5", nil, &zones); err != nil {
 		return "", err
 	}
 	if len(zones) == 0 || zones[0].Account.ID == "" {
@@ -221,7 +239,7 @@ func (s *Server) prepareMeshAccount(ctx context.Context, tok, acct string) error
 	var org struct {
 		AuthDomain string `json:"auth_domain"`
 	}
-	if err := s.cfCall(ctx, tok, http.MethodGet, base+"/access/organizations", nil, &org); err != nil {
+	if err := s.meshCall(ctx, tok, "reading the Zero Trust team name", meshPermOrg, http.MethodGet, base+"/access/organizations", nil, &org); err != nil {
 		return err
 	}
 	if org.AuthDomain == "" {
@@ -229,7 +247,7 @@ func (s *Server) prepareMeshAccount(ctx context.Context, tok, acct string) error
 	}
 	match := fmt.Sprintf(`identity.email == "warp_connector@%s"`, org.AuthDomain)
 	var profiles []meshProfile
-	if err := s.cfCall(ctx, tok, http.MethodGet, base+"/devices/policies?per_page=1000", nil, &profiles); err != nil {
+	if err := s.meshCall(ctx, tok, "listing device profiles", meshPermDevices, http.MethodGet, base+"/devices/policies?per_page=1000", nil, &profiles); err != nil {
 		return err
 	}
 	found := false
@@ -249,17 +267,17 @@ func (s *Server) prepareMeshAccount(ctx context.Context, tok, acct string) error
 			"service_mode_v2": map[string]string{"mode": "warp"},
 			"tunnel_protocol": "masque",
 		}
-		if err := s.cfCall(ctx, tok, http.MethodPost, base+"/devices/policy", body, nil); err != nil {
+		if err := s.meshCall(ctx, tok, "creating the device profile", meshPermDevices, http.MethodPost, base+"/devices/policy", body, nil); err != nil {
 			return err
 		}
 		s.event(ctx, "", "info", "mesh.account", "Cloudflare: device profile \""+meshProfileName+"\" created")
 	}
 	// Devices reach each other through Gateway, each on an address of its own.
-	if err := s.cfCall(ctx, tok, http.MethodPatch, base+"/devices/settings",
+	if err := s.meshCall(ctx, tok, "turning on the Gateway proxy", meshPermDevices, http.MethodPatch, base+"/devices/settings",
 		map[string]bool{"gateway_proxy_enabled": true, "gateway_udp_proxy_enabled": true, "use_zt_virtual_ip": true}, nil); err != nil {
 		return err
 	}
-	return s.cfCall(ctx, tok, http.MethodPatch, base+"/zerotrust/connectivity_settings",
+	return s.meshCall(ctx, tok, "allowing device-to-device traffic", meshPermDevices, http.MethodPatch, base+"/zerotrust/connectivity_settings",
 		map[string]bool{"offramp_warp_enabled": true, "icmp_proxy_enabled": true}, nil)
 }
 

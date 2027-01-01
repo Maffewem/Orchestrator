@@ -9,8 +9,10 @@ address in `100.96.0.0/12`. Traffic between devices passes through Cloudflare.
 - 64-bit Linux (amd64 or arm64). Cloudflare publishes no Mesh client for 32-bit ARM.
 - Docker on the device, with `/dev/net/tun`.
 - Zero Trust set up on the Cloudflare account (the Free plan is enough).
-- The token in Settings needs the Account permissions **Zero Trust: Edit** and
-  **Cloudflare One Connector: WARP: Edit**.
+- The token in Settings needs the Account permissions **Zero Trust: Edit**,
+  **Cloudflare One Connector: WARP: Edit** and
+  **Access: Organizations, Identity Providers, and Groups: Read**. If one is missing, the join error
+  names the step that was refused.
 
 ## Joining
 

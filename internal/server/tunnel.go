@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +60,17 @@ func (s *Server) tunnelConfig(ctx context.Context, deviceID string) (tunnelConfi
 }
 
 func (s *Server) saveTunnelConfig(ctx context.Context, deviceID string, c *tunnelConfig) error {
+	// Remember every hostname Orchestrator has routed, including ones this save removes, so the
+	// next apply takes those off the tunnel and leaves hostnames added in Cloudflare alone.
+	old, had := s.tunnelConfig(ctx, deviceID)
+	for _, cfg := range []*tunnelConfig{&old, c} {
+		if cfg == nil || (cfg == &old && !had) {
+			continue
+		}
+		if t, err := parseTunnelToken(cfg.Token); err == nil {
+			s.tunnelOwn(ctx, t.Tunnel, cfg.Routes)
+		}
+	}
 	if c == nil {
 		return s.store.SetSetting(ctx, tunnelKey(deviceID), "")
 	}
@@ -298,7 +311,7 @@ func (s *Server) applyTunnelRoutes(ctx context.Context, d *store.Device, cfg tun
 	}
 	projects, _ := s.store.ListProjects(ctx)
 	var warns []string
-	ingress := []map[string]string{}
+	ingress := []map[string]any{}
 	var applied []tunnelRoute
 	// One tunnel has one ingress configuration, so devices sharing it are applied together.
 	peers := s.tunnelPeers(ctx, t.Tunnel, d)
@@ -319,14 +332,11 @@ func (s *Server) applyTunnelRoutes(ctx context.Context, d *store.Device, cfg tun
 				warns = append(warns, rt.Hostname+": "+err.Error())
 				continue
 			}
-			ingress = append(ingress, map[string]string{"hostname": rt.Hostname, "service": svc})
+			ingress = append(ingress, map[string]any{"hostname": rt.Hostname, "service": svc})
 			applied = append(applied, rt)
 		}
 	}
-	ingress = append(ingress, map[string]string{"service": "http_status:404"})
-	path := "/accounts/" + t.Account + "/cfd_tunnel/" + t.Tunnel + "/configurations"
-	body := map[string]any{"config": map[string]any{"ingress": ingress}}
-	if err := s.cfCall(ctx, cfToken, http.MethodPut, path, body, nil); err != nil {
+	if err := s.putTunnelIngress(ctx, cfToken, t, ingress, seen); err != nil {
 		return append(warns, "couldn't update the tunnel configuration (the token needs Account > Cloudflare Tunnel > Edit): "+strings.TrimPrefix(err.Error(), "cloudflare: "))
 	}
 	for _, rt := range applied {
@@ -336,6 +346,90 @@ func (s *Server) applyTunnelRoutes(ctx context.Context, d *store.Device, cfg tun
 	}
 	s.event(ctx, d.ID, "info", "tunnel.routes", fmt.Sprintf("Cloudflare Tunnel on %s: %d route(s) applied", d.Name, len(applied)))
 	return warns
+}
+
+func tunnelHostsKey(tunnelID string) string { return "tunnel_hosts:" + tunnelID }
+
+// ownedHosts are the hostnames Orchestrator has routed through the tunnel.
+func (s *Server) ownedHosts(ctx context.Context, tunnelID string) map[string]bool {
+	out := map[string]bool{}
+	var list []string
+	s.getJSON(ctx, tunnelHostsKey(tunnelID), &list)
+	for _, h := range list {
+		out[h] = true
+	}
+	return out
+}
+
+func (s *Server) setOwnedHosts(ctx context.Context, tunnelID string, hosts map[string]bool) {
+	s.setJSON(ctx, tunnelHostsKey(tunnelID), slices.Sorted(maps.Keys(hosts)))
+}
+
+func (s *Server) tunnelOwn(ctx context.Context, tunnelID string, routes []tunnelRoute) {
+	if len(routes) == 0 {
+		return
+	}
+	s.tunnelApply.Lock()
+	defer s.tunnelApply.Unlock()
+	owned := s.ownedHosts(ctx, tunnelID)
+	for _, rt := range routes {
+		owned[strings.ToLower(rt.Hostname)] = true
+	}
+	s.setOwnedHosts(ctx, tunnelID, owned)
+}
+
+// putTunnelIngress writes Orchestrator's rules to the tunnel. Cloudflare only accepts the whole
+// list, so it is read first and every rule for a hostname Orchestrator never routed is kept, as
+// are the tunnel's other settings. If it can't be read, nothing is written.
+func (s *Server) putTunnelIngress(ctx context.Context, cfToken string, t tunnelToken, ours []map[string]any, hosts map[string]bool) error {
+	s.tunnelApply.Lock()
+	defer s.tunnelApply.Unlock()
+	path := "/accounts/" + t.Account + "/cfd_tunnel/" + t.Tunnel + "/configurations"
+	var cur struct {
+		Config map[string]any `json:"config"`
+	}
+	if err := s.cfCall(ctx, cfToken, http.MethodGet, path, nil, &cur); err != nil {
+		return err
+	}
+	owned := s.ownedHosts(ctx, t.Tunnel)
+	current := map[string]bool{}
+	for h := range hosts {
+		current[strings.ToLower(h)] = true
+	}
+	rules := ours
+	fallback := map[string]any{"service": "http_status:404"}
+	existing, _ := cur.Config["ingress"].([]any)
+	for _, e := range existing {
+		rule, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		host, _ := rule["hostname"].(string)
+		path, _ := rule["path"].(string)
+		switch h := strings.ToLower(host); {
+		case h == "" && path == "":
+			fallback = rule // the catch-all, which someone may have changed
+		case h == "" || (!owned[h] && !current[h]):
+			rules = append(rules, rule)
+		}
+	}
+	// Cloudflare takes the first match, so wildcards must not shadow exact hostnames.
+	wild := func(r map[string]any) int {
+		if h, _ := r["hostname"].(string); h == "" || strings.HasPrefix(h, "*") {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(rules, func(a, b map[string]any) int { return wild(a) - wild(b) })
+	if cur.Config == nil {
+		cur.Config = map[string]any{}
+	}
+	cur.Config["ingress"] = append(rules, fallback)
+	if err := s.cfCall(ctx, cfToken, http.MethodPut, path, map[string]any{"config": cur.Config}, nil); err != nil {
+		return err
+	}
+	s.setOwnedHosts(ctx, t.Tunnel, current)
+	return nil
 }
 
 // cfUpsertTunnelCNAME points host at the tunnel. An A or AAAA record Orchestrator made itself (the

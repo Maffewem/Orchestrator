@@ -59,7 +59,7 @@ export function AgentAddresses({ urls, onSaved }: { urls: string[]; onSaved: () 
       <section className="p-5">
         <h4 className="font-medium">Addresses for this server</h4>
         <p className="mt-0.5 text-xs text-neutral-500">
-          Listed addresses are sent to every device as fallbacks. Before a planned move, add the new address here first.
+          Listed addresses are sent to every connected device as fallbacks. List your external address if any device is on another network, and before a planned move, add the new address here first.
         </p>
         <ul className="mt-3 divide-y divide-neutral-100 rounded-lg border border-neutral-200">
           {v.addresses.length === 0 && <li className="px-3 py-3 text-neutral-500">No device has connected yet.</li>}

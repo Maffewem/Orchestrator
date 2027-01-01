@@ -43,7 +43,7 @@ export default function MeshCard({ d }: { d: Device }) {
             {m.enabled && m.error && <p className="text-bad">{m.error}</p>}
             {!m.enabled && (
               <p className="text-neutral-500">
-                Runs Cloudflare's client on this device. Only traffic to other joined devices (100.96.x.x) goes through it, and the join is undone if the device can no longer reach this server. The first join also adds a device profile to your Zero Trust account and turns on its Gateway proxy and device-to-device traffic. The Cloudflare token needs Zero Trust and Cloudflare One Connector: WARP edit permissions.
+                Runs Cloudflare's client on this device. Only traffic to other joined devices (100.96.x.x) goes through it, and the join is undone if the device can no longer reach this server. The first join also adds a device profile to your Zero Trust account and turns on its Gateway proxy and device-to-device traffic. The Cloudflare token needs Zero Trust Edit, Cloudflare One Connector: WARP Edit, and Access: Organizations, Identity Providers, and Groups Read.
               </p>
             )}
             <div className="flex gap-2">

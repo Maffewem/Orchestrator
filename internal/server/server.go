@@ -94,6 +94,7 @@ type Server struct {
 	cfMgmtURL        string // Cloudflare tunnel log stream endpoint; empty means the default (tests override it)
 	tunnelLogs       tunnelLogHub
 	meshMu           sync.Mutex // one mesh join or leave is set up at a time
+	tunnelApply      sync.Mutex // serialises read-then-write of a tunnel's ingress rules
 	tunnelCreate     sync.Mutex // one tunnel is created at a time, so a device never gets two
 	cfdLatest        string     // newest cloudflared release, see tunnel_update.go
 	cfdTried         time.Time  // last lookup, successful or not

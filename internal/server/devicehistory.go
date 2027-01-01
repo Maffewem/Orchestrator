@@ -198,6 +198,31 @@ func averageSamples(in []MetricSample) MetricSample {
 	return o
 }
 
+// liveStep is the spacing of the points on the 1h graph. The samples behind it arrive every few
+// seconds, and drawn one by one they turn any short rhythm in the load into a saw-tooth.
+const liveStep = 30 // seconds
+
+// liveSeries averages the live samples into liveStep points, so the 1h graph reads like the longer
+// ranges. The point still filling up is left out, unless it is the only one.
+func liveSeries(in []MetricSample, now time.Time) []MetricSample {
+	out := []MetricSample{}
+	for i := 0; i < len(in); {
+		start := in[i].Time.Unix() / liveStep * liveStep
+		j := i + 1
+		for j < len(in) && in[j].Time.Unix()/liveStep*liveStep == start {
+			j++
+		}
+		if start+liveStep > now.Unix() && len(out) > 0 {
+			break
+		}
+		avg := averageSamples(in[i:j])
+		avg.Time = time.Unix(start, 0).UTC()
+		out = append(out, avg)
+		i = j
+	}
+	return out
+}
+
 // rangeTier maps a graph range to the tier that serves it. The empty range is the live hour.
 func rangeTier(r string) (res int, span time.Duration, ok bool) {
 	switch r {
@@ -258,7 +283,15 @@ func (h *metricsHistory) prime(deviceID string, older []MetricSample) {
 	if len(h.data[deviceID]) > 0 || len(older) == 0 {
 		return
 	}
-	h.data[deviceID] = append([]MetricSample{}, older...)
+	// Stored points are a minute apart. Graphs space points evenly, so give each one the same
+	// width as the live points that follow it.
+	for _, x := range older {
+		for at := 0; at < 60; at += liveStep {
+			p := x
+			p.Time = x.Time.Add(time.Duration(at) * time.Second)
+			h.data[deviceID] = append(h.data[deviceID], p)
+		}
+	}
 }
 
 // pruneDeviceHistory removes samples older than each tier keeps them.

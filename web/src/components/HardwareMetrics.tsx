@@ -69,6 +69,16 @@ export function PressureStats({ m }: { m: Metrics }) {
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
+// A VLAN (eth0.1005), the host's link to dedicated-address containers (orch-shim…) and VPN tunnels
+// carry traffic that the interface underneath counts too, so the totals leave them out. A device
+// with nothing else keeps them all.
+type Net = NonNullable<MetricSample["nets"]>[number];
+const carried = /^(orch-shim|CloudflareWARP$|tailscale|wg\d|tun\d|zt)/;
+function wire(nets: Net[] = []): Net[] {
+  const own = nets.filter((d) => !carried.test(d.name) && !nets.some((o) => d.name.startsWith(`${o.name}.`)));
+  return own.length > 0 ? own : nets;
+}
+
 export default function HardwareMetrics({ s, m, only }: { s: MetricSample[]; m: Metrics; only: GraphKey }) {
   const disks = names(s, (x) => x.disks);
   const nets = names(s, (x) => x.nets);
@@ -106,11 +116,11 @@ export default function HardwareMetrics({ s, m, only }: { s: MetricSample[]; m: 
   }
 
   if (only === "net" && nets.length > 0) {
-    const rx = s.map((x) => sum((x.nets ?? []).map((d) => d.rx_bps)));
-    const tx = s.map((x) => sum((x.nets ?? []).map((d) => d.tx_bps)));
+    const rx = s.map((x) => sum(wire(x.nets).map((d) => d.rx_bps)));
+    const tx = s.map((x) => sum(wire(x.nets).map((d) => d.tx_bps)));
     return (
       <Card>
-        <CardHeader title="Network" subtitle="Traffic of all interfaces together over the selected range, with each interface's current figures below." />
+        <CardHeader title="Network" subtitle="Total traffic over the selected range, with each interface's current figures below." />
         <div className="space-y-4 p-5">
           <LineChart max={niceMax(Math.max(...rx, ...tx), 100 * 1024)} unit="B/s" format={rate} series={[{ label: "Received", color: COLORS.rx, values: rx }, { label: "Sent", color: COLORS.tx, values: tx }]} />
           <Table head={["Interface", "Received", "Sent", "Errors and drops", "Wi-Fi signal"]} compact>
@@ -189,7 +199,7 @@ interface Candidate {
 }
 
 const sumOf = (x: MetricSample, f: (d: NonNullable<MetricSample["disks"]>[number]) => number) => sum((x.disks ?? []).map(f));
-const sumNet = (x: MetricSample, f: (d: NonNullable<MetricSample["nets"]>[number]) => number) => sum((x.nets ?? []).map(f));
+const sumNet = (x: MetricSample, f: (d: Net) => number) => sum(wire(x.nets).map(f));
 const flag = (bit: number) => (x: MetricSample) => (x.has_power && (x.power ?? 0) & (1 << bit) ? 100 : 0);
 
 const CANDIDATES: Candidate[] = [
@@ -204,7 +214,7 @@ const CANDIDATES: Candidate[] = [
   { id: "dbusy", label: "Disk busy", color: "#4d7c0f", kind: "pct", get: (x) => Math.max(0, ...(x.disks ?? []).map((d) => d.busy)), fmt: (v) => `${v.toFixed(0)}%`, has: (s) => s.some((x) => x.disks?.length) },
   { id: "rx", label: "Network in", color: "#16794c", kind: "scaled", get: (x) => sumNet(x, (d) => d.rx_bps), fmt: rate, has: (s) => s.some((x) => x.nets?.length) },
   { id: "tx", label: "Network out", color: "#1d4ed8", kind: "scaled", get: (x) => sumNet(x, (d) => d.tx_bps), fmt: rate, has: (s) => s.some((x) => x.nets?.length) },
-  { id: "neterr", label: "Network errors", color: "#be123c", kind: "scaled", get: (x) => sumNet(x, (d) => d.errors ?? 0), fmt: (v) => `${v.toFixed(1)}/s`, has: (s) => s.some((x) => x.nets?.some((d) => (d.errors ?? 0) > 0)) },
+  { id: "neterr", label: "Network errors", color: "#be123c", kind: "scaled", get: (x) => sum((x.nets ?? []).map((d) => d.errors ?? 0)), fmt: (v) => `${v.toFixed(1)}/s`, has: (s) => s.some((x) => x.nets?.some((d) => (d.errors ?? 0) > 0)) },
   { id: "clock", label: "CPU clock", color: "#0f766e", kind: "scaled", get: (x) => x.clock ?? 0, fmt: (v) => `${v.toFixed(0)} MHz`, has: (s) => s.some((x) => (x.clock ?? 0) > 0) },
   { id: "uv", label: "Under-voltage", color: "#dc2626", kind: "pct", get: flag(0), fmt: (v) => (v ? "yes" : "no"), has: (s) => s.some((x) => x.has_power) },
   { id: "throttle", label: "Throttled", color: "#ea580c", kind: "pct", get: (x) => (flag(2)(x) || flag(1)(x) || flag(3)(x) ? 100 : 0), fmt: (v) => (v ? "yes" : "no"), has: (s) => s.some((x) => x.has_power) },

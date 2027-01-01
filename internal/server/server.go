@@ -94,6 +94,7 @@ type Server struct {
 	cfMgmtURL        string // Cloudflare tunnel log stream endpoint; empty means the default (tests override it)
 	tunnelLogs       tunnelLogHub
 	meshMu           sync.Mutex // one mesh join or leave is set up at a time
+	externalMu       sync.Mutex // one change to the external address at a time
 	tunnelApply      sync.Mutex // serialises read-then-write of a tunnel's ingress rules
 	tunnelCreate     sync.Mutex // one tunnel is created at a time, so a device never gets two
 	cfdLatest        string     // newest cloudflared release, see tunnel_update.go
@@ -219,6 +220,7 @@ func (s *Server) offlineAfter() time.Duration { return 3 * s.cfg.HeartbeatInterv
 func (s *Server) Run(ctx context.Context) {
 	s.loadHAState(ctx)
 	go s.haLoop(ctx)
+	go s.externalLoop(ctx)
 	if s.haStandby() {
 		<-ctx.Done() // a standby only syncs: no loops, no sweeps, no devices
 		return
@@ -475,6 +477,7 @@ func (s *Server) Handler() http.Handler {
 	admin("PUT /api/projects/{id}/cloudflare/kind", s.handleSetCloudflareKind)
 	admin("PUT /api/settings/ssl", s.handleSetSSL)
 	admin("PUT /api/settings/agent-urls", s.handleSetAgentURLs)
+	admin("PUT /api/settings/external-address", s.handleSetExternal)
 	admin("GET /api/connectivity", s.handleConnectivity)
 	admin("GET /api/server-move", s.handleGetMove)
 	admin("POST /api/server-move", s.handleStartMove)

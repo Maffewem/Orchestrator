@@ -317,6 +317,12 @@ func (s *Server) applyTunnelRoutes(ctx context.Context, d *store.Device, cfg tun
 	peers := s.tunnelPeers(ctx, t.Tunnel, d)
 	shared := len(peers) > 1
 	seen := map[string]bool{}
+	// The server's own external address goes first, so it wins over a route for the same name.
+	if ext := s.externalAddress(ctx); ext.Tunnel == t.Tunnel && ext.Hostname != "" {
+		seen[ext.Hostname] = true
+		ingress = append(ingress, map[string]any{"hostname": ext.Hostname, "service": ext.Target})
+		applied = append(applied, tunnelRoute{Hostname: ext.Hostname})
+	}
 	for _, pd := range peers {
 		pcfg := cfg
 		if pd.ID != d.ID {

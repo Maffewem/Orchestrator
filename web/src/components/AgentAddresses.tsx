@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, Plus, X } from "lucide-react";
-import { api, type ConnAddress } from "../api";
+import { api, type ConnAddress, type ConnView } from "../api";
 import { ago, usePoll } from "../lib";
 import { Badge, Button, ErrorNote, Loading, StatusDot, inputClass } from "./ui";
 
@@ -56,6 +56,8 @@ export function AgentAddresses({ urls, onSaved }: { urls: string[]; onSaved: () 
         </ul>
       )}
 
+      <ExternalAddress key={v.external.hostname} ext={v.external} onSaved={() => { onSaved(); conn.reload(); }} />
+
       <section className="p-5">
         <h4 className="font-medium">Addresses for this server</h4>
         <p className="mt-0.5 text-xs text-neutral-500">
@@ -73,7 +75,7 @@ export function AgentAddresses({ urls, onSaved }: { urls: string[]; onSaved: () 
               </span>
               <span className="ml-auto flex items-center gap-2">
                 {a.auto ? (
-                  <Badge tone="info">Standby server, added automatically</Badge>
+                  <Badge tone="info">Added automatically</Badge>
                 ) : a.listed ? (
                   <>
                     <Badge tone="ok">Listed</Badge>
@@ -156,5 +158,45 @@ export function AgentAddresses({ urls, onSaved }: { urls: string[]; onSaved: () 
         )}
       </section>
     </div>
+  );
+}
+
+/** A public hostname for this server that Orchestrator publishes and keeps pointed at itself. */
+function ExternalAddress({ ext, onSaved }: { ext: ConnView["external"]; onSaved: () => void }) {
+  const [host, setHost] = useState(ext.hostname);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async (value: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setExternalAddress(value);
+      onSaved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <section className="p-5">
+      <h4 className="font-medium">External address</h4>
+      <p className="mt-0.5 text-xs text-neutral-500">
+        A hostname for devices on other networks. It is published through the Cloudflare Tunnel on the server's device and follows
+        the server if it moves.
+      </p>
+      <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save(host.trim()); }}>
+        <input className={inputClass + " min-w-0 flex-1 font-mono text-xs"} aria-label="External hostname" placeholder="orchestrator.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
+        <Button variant="primary" type="submit" loading={busy} disabled={!host.trim()}>
+          {ext.hostname && host.trim() === ext.hostname ? "Apply again" : "Publish"}
+        </Button>
+        {ext.hostname && <Button onClick={() => save("")} disabled={busy}>Remove</Button>}
+      </form>
+      {ext.hostname && !ext.error && ext.target && (
+        <p className="mt-2 text-xs text-neutral-500">
+          <code className="font-mono">https://{ext.hostname}</code> leads to <code className="font-mono">{ext.target}</code> on {ext.device}.
+        </p>
+      )}
+      {(err || ext.error) && <p className="mt-2 text-bad">{err || ext.error}</p>}
+    </section>
   );
 }

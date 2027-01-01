@@ -68,17 +68,17 @@ func (s *Server) handleIdentify(w http.ResponseWriter, r *http.Request) {
 // ones the admin listed, then the paired standby's address, so agents fall back to it on their
 // own and it needs no manual entry.
 func (s *Server) agentURLs(ctx context.Context) []string {
-	out := s.manualAgentURLs(ctx)
-	if p := s.haPeer.Load(); p != nil && *p != "" && !slices.Contains(out, *p) {
-		out = append(out, *p)
-	}
-	return out
+	return append(s.manualAgentURLs(ctx), s.autoAgentURLs(ctx)...)
 }
 
 // autoAgentURLs are the addresses added automatically, for the settings page to show.
 func (s *Server) autoAgentURLs(ctx context.Context) []string {
 	out := []string{}
-	if p := s.haPeer.Load(); p != nil && *p != "" && !slices.Contains(s.manualAgentURLs(ctx), *p) {
+	manual := s.manualAgentURLs(ctx)
+	if u := s.externalURL(ctx); u != "" && !slices.Contains(manual, u) {
+		out = append(out, u)
+	}
+	if p := s.haPeer.Load(); p != nil && *p != "" && !slices.Contains(manual, *p) && !slices.Contains(out, *p) {
 		out = append(out, *p)
 	}
 	return out

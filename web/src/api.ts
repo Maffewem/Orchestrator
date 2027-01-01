@@ -942,6 +942,8 @@ export interface ConnView {
   devices: ConnDevice[];
   warnings: string[];
   changes: { id: number; level: string; message: string; created_at: string }[];
+  /** Public hostname for this server, published and repointed by Orchestrator. */
+  external: { hostname: string; device?: string; target?: string; error?: string };
 }
 
 export interface Settings {
@@ -1882,6 +1884,7 @@ export const api = {
     request<{ connected: boolean; zones?: string[]; proxied?: boolean }>("PUT", "/api/settings/cloudflare", { token: b.token ?? "", proxied: b.proxied }),
   connectivity: () => request<ConnView>("GET", "/api/connectivity"),
   setAgentURLs: (urls: string[]) => request<{ agent_urls: string[] }>("PUT", "/api/settings/agent-urls", { urls }),
+  setExternalAddress: (hostname: string) => request<ConnView["external"]>("PUT", "/api/settings/external-address", { hostname }),
   setSSLMode: (mode: "http" | "dns") => request<{ ssl_mode: string }>("PUT", "/api/settings/ssl", { mode }),
   installBladeAgent: (id: string, confirm: string) => request<Command>("POST", `/api/devices/${id}/blade/install`, { confirm }),
   thermal: (id: string) => request<ThermalView>("GET", `/api/devices/${id}/thermal`),

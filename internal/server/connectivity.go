@@ -198,6 +198,7 @@ type ConnView struct {
 	Devices     []ConnDevice  `json:"devices"`
 	Warnings    []string      `json:"warnings"`
 	Changes     []store.Event `json:"changes"`
+	External    externalView  `json:"external"`
 }
 
 func urlHost(raw string) (host, port string) {
@@ -219,6 +220,7 @@ func isLoopback(host string) bool {
 
 func (s *Server) connectivity(ctx context.Context) (ConnView, error) {
 	v := ConnView{Addresses: []ConnAddress{}, Suggestions: []string{}, Devices: []ConnDevice{}, Warnings: []string{}, Changes: []store.Event{}}
+	v.External = s.externalView(ctx)
 	devs, err := s.store.ListDevices(ctx)
 	if err != nil {
 		return v, err

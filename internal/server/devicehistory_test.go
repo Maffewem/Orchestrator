@@ -48,7 +48,7 @@ func TestDeviceHistoryStoredFoldedAndServed(t *testing.T) {
 	// a restart refills the live hour
 	s.metrics = newMetricsHistory(720)
 	s.metrics.prime(dev, min1[len(min1)-5:])
-	if got := s.metrics.get(dev); len(got) != 5 {
+	if got := s.metrics.get(dev); len(got) != 10 { // two 30 s points per stored minute
 		t.Fatalf("primed %d", len(got))
 	}
 	// pruning respects retention
@@ -78,5 +78,20 @@ func TestRangeTier(t *testing.T) {
 	}
 	if _, _, ok := rangeTier("2y"); ok {
 		t.Error("2y accepted")
+	}
+}
+
+func TestLiveSeries(t *testing.T) {
+	base := time.Unix(1_800_000_000, 0).UTC() // on a 30 s boundary
+	var in []MetricSample
+	for i := 0; i < 14; i++ { // two full points and two samples of a third
+		in = append(in, MetricSample{Time: base.Add(time.Duration(i*5) * time.Second), CPUPercent: float64(10 + 20*(i%2))})
+	}
+	got := liveSeries(in, base.Add(66*time.Second))
+	if len(got) != 2 || got[0].CPUPercent != 20 || got[1].CPUPercent != 20 || !got[1].Time.Equal(base.Add(30*time.Second)) {
+		t.Fatalf("got %+v", got)
+	}
+	if one := liveSeries(in[:1], base.Add(time.Second)); len(one) != 1 {
+		t.Fatalf("a new device should show its first sample: %+v", one)
 	}
 }

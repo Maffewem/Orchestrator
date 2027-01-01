@@ -292,7 +292,7 @@ Admin endpoints need `Authorization: Bearer <admin token>`.
 | --- | --- |
 | `GET /api/overview` | device counts and recent activity |
 | `GET /api/devices`, `GET/PATCH/DELETE /api/devices/{id}` | devices with health and status |
-| `GET /api/devices/{id}/metrics` | the last hour of CPU/memory/disk samples |
+| `GET /api/devices/{id}/metrics` | the last hour of CPU/memory/disk figures, as 30 s averages (`?range=6h` to `90d` for stored history) |
 | `GET /api/devices/{id}/workers/{name}/metrics?range=1h\|24h\|7d\|30d` | a container's stored resource and proxy history |
 | `GET /api/projects/{id}/metrics?range=...` | deployment history, and hourly Worker analytics for Cloudflare projects |
 | `GET/PUT /api/projects/{id}/metrics/prefs`, `GET/PUT /api/devices/{id}/workers/{name}/metrics/prefs` | which metrics a worker collects, its sample interval and retention |

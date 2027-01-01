@@ -93,7 +93,7 @@ func (s *Server) handleDeviceMetrics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// ?range= picks how far back to look: 1h (the default) is the live, per-heartbeat data in memory;
+	// ?range= picks how far back to look: 1h (the default) is the data in memory, averaged to 30 s points;
 	// longer ranges come from the stored history at 1 minute, 5 minute or 1 hour resolution.
 	res, span, ok := rangeTier(r.URL.Query().Get("range"))
 	if !ok {
@@ -101,7 +101,7 @@ func (s *Server) handleDeviceMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res == 0 {
-		writeJSON(w, http.StatusOK, s.metrics.get(d.ID))
+		writeJSON(w, http.StatusOK, liveSeries(s.metrics.get(d.ID), time.Now()))
 		return
 	}
 	smp, err := s.storedHistory(r.Context(), d.ID, res, span)

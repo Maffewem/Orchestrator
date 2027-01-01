@@ -154,7 +154,7 @@ func TestDeviceLifecycleAndContainerCommand(t *testing.T) {
 
 	var samples []MetricSample
 	h.do("GET", "/api/devices/"+reg.DeviceID+"/metrics", adminToken, nil, &samples)
-	if len(samples) != 3 || samples[0].MemPercent != 50 {
+	if len(samples) != 1 || samples[0].MemPercent != 50 {
 		t.Fatalf("metrics history: %+v", samples)
 	}
 }

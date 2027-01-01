@@ -30,6 +30,12 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const origin = window.location.origin;
+  // A device away from this network needs a different address from the one in the browser.
+  const [address, setAddress] = useState(origin);
+  const server = address.trim().replace(/\/+$/, "") || origin;
+  // It goes into a shell command, so only a plain http(s)://host[:port] is accepted.
+  const serverOk = /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?$/.test(server);
+  const addresses = [...new Set([origin, ...(settings.data?.agent_urls ?? [])])];
   const token = settings.data?.join_token ?? "…";
   const needsPlan = proxy || (tunnel && tunnelToken.trim() !== "") || maintenance;
 
@@ -74,13 +80,13 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
     !monitor && !installDocker && "--no-docker-install",
     planId && `--setup ${planId}`,
   ].filter(Boolean);
-  const script = `curl -fsSL ${origin}/install.sh | sudo sh -s -- ${flags.join(" ")}`;
+  const script = `curl -fsSL ${server}/install.sh | sudo sh -s -- ${flags.join(" ")}`;
   const docker = [
     "docker run -d --name orchestrator-agent --restart unless-stopped \\",
     "  --network host \\",
     "  -v /var/run/docker.sock:/var/run/docker.sock \\",
     "  -v /:/host:ro -v orchestrator-agent:/data \\",
-    `  -e ORCH_SERVER=${origin} \\`,
+    `  -e ORCH_SERVER=${server} \\`,
     `  -e ORCH_JOIN_TOKEN=${token} \\`,
     name.trim() && `  -e ORCH_NAME=${q(name.trim())} \\`,
     labels.trim() && `  -e ORCH_LABELS=${q(labels.trim().replace(/\s+/g, ""))} \\`,
@@ -179,7 +185,19 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
               </button>
             ))}
           </div>
-          {tab === "ha" && monitor ? (
+          <div className="mb-3">
+            <Field label="Server address" hint="The address the device uses to reach this server. For a device on another network, enter the external address.">
+              <input className={inputClass + " font-mono text-xs"} list="server-addresses" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={origin} />
+              <datalist id="server-addresses">
+                {addresses.map((u) => (
+                  <option key={u} value={u} />
+                ))}
+              </datalist>
+            </Field>
+          </div>
+          {!serverOk ? (
+            <p className="text-sm text-red-600">Enter an address such as https://orchestrator.example.com or http://192.168.0.10:8080.</p>
+          ) : tab === "ha" && monitor ? (
             <div className="space-y-2 text-sm text-neutral-700">
               <p>Home Assistant OS has no installable services, so the agent runs as an add-on.</p>
               <ol className="list-decimal space-y-1 pl-5">
@@ -189,7 +207,7 @@ export function AddDeviceModal({ onClose }: { onClose: () => void }) {
               <ol start={2} className="list-decimal space-y-1 pl-5">
                 <li>Install <b>Orchestrator monitor</b>. In its Configuration tab enter these two values, then Start (and turn on Start on boot):</li>
               </ol>
-              <CodeBlock code={`server: ${origin}\njoin_token: ${token}`} />
+              <CodeBlock code={`server: ${server}\njoin_token: ${token}`} />
               <p className="text-xs text-neutral-500">Turn Protection mode off for the add-on if the LEDs do not respond. If you can reach the device over SSH as root (the Advanced SSH add-on works), the install script tab also works.</p>
             </div>
           ) : (

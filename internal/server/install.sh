@@ -82,8 +82,19 @@ mv /usr/local/bin/orchestrator-agent.new /usr/local/bin/orchestrator-agent
 
 mkdir -p /etc/orchestrator-agent /var/lib/orchestrator-agent
 umask 077
+# Re-running the installer (to update or repair) must not forget how this device reached the
+# server before: a command copied from the dashboard at home carries the home address, which a
+# device elsewhere cannot use later. Earlier addresses stay as fallbacks, but only while the
+# join token is unchanged, so a device moved to a different server does not keep the old one.
+SERVERS="$SERVER"
+old_env=/etc/orchestrator-agent/env
+if [ -f "$old_env" ] && [ "$(sed -n 's/^ORCH_JOIN_TOKEN=//p' "$old_env")" = "$TOKEN" ]; then
+  SERVERS=$(printf '%s,%s\n' "$SERVER" "$(sed -n 's/^ORCH_SERVER=//p' "$old_env")" |
+    tr ',' '\n' | awk 'NF && !seen[$0]++' | head -n 4 | paste -sd, -)
+  [ "$SERVERS" = "$SERVER" ] || echo "Keeping earlier server addresses as fallbacks: ${SERVERS#*,}"
+fi
 cat > /etc/orchestrator-agent/env <<CONF
-ORCH_SERVER=$SERVER
+ORCH_SERVER=$SERVERS
 ORCH_JOIN_TOKEN=$TOKEN
 ORCH_NAME=$NAME
 ORCH_LABELS=$LABELS
